@@ -1,0 +1,7 @@
+# Taste
+- Prefers the agent to move straight to a working implementation; gets frustrated by extended environment probing/planning/recon before any code lands. Confidence: 0.5
+- Expects heavyweight downloads to be avoided or replaced: pushes back hard on pulling multi-hundred-MB model weights when a much smaller equivalent (e.g. ~6 MB nano weights vs a 170 MB checkpoint) would get the job done faster. Confidence: 0.5
+- Gets frustrated when the agent appears stuck/stalled on long blocking foreground commands; wants long-running operations (installs, tests) run in the background so progress keeps flowing, or else be told explicitly what's happening/what to do next. Confidence: 0.6
+- Reports problems by pasting raw terminal/console output (logs, warnings, run traces) rather than describing them in prose, expecting the agent to read the log, diagnose the real root cause, and fix it. Confidence: 0.5
+- Wants the agent to state clearly and up front what problem it is actually solving, and to distinguish what already works from what is still being worked on — gets angry when it grinds for a long stretch without a clear statement of the objective/status. Confidence: 0.7
+- Will halt the agent mid-task and take over manually when work drags on; when told to stop, wants the agent to stop immediately and leave a clean state (processes killed, ports freed) plus a short handoff of how to run/continue it. Confidence: 0.5

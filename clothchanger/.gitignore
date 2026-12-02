@@ -1,0 +1,25 @@
+# model weights - fetch with scripts/download_weights.py
+models/*.pt
+models/*.part
+models/*.onnx
+
+# datasets
+data/
+
+# outputs
+output/
+runs/
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# editor / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

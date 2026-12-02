@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ClothChanger - Live Virtual Try-On</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel-2: #1c2430; --line: #2a3441;
+    --text: #e6edf3; --dim: #8b98a9; --accent: #4c8dff; --accent-2: #22c55e;
+    --warn: #f59e0b; --bad: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; padding: 10px 16px;
+    border-bottom: 1px solid var(--line); background: var(--panel);
+    position: sticky; top: 0; z-index: 20;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  header h1 span { color: var(--accent); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+  .chip {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px;
+    padding: 3px 10px; font-size: 11.5px; color: var(--dim); white-space: nowrap;
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  .chip.ok b { color: var(--accent-2); }
+  .chip.warn b { color: var(--warn); }
+  .chip.bad b { color: var(--bad); }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; padding: 14px; align-items: start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+
+  .stage {
+    position: relative; background: #000; border: 1px solid var(--line);
+    border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; min-height: 320px;
+  }
+  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .stage .overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 8px; color: var(--dim); text-align: center; padding: 24px;
+    background: rgba(5,8,12,.82);
+  }
+  .stage .overlay.hidden { display: none; }
+  .overlay .big { font-size: 16px; color: var(--text); font-weight: 600; }
+  .overlay code { background: var(--panel-2); padding: 3px 7px; border-radius: 6px; color: var(--accent); }
+
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 8px; }
+
+  button, select, input[type=text] {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: #3b4a5d; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  select { cursor: pointer; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .panel + .panel { margin-top: 12px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .9px; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+
+  .drop {
+    border: 1.5px dashed #36445a; border-radius: 10px; padding: 18px 12px; text-align: center;
+    color: var(--dim); cursor: pointer; transition: .15s; background: rgba(76,141,255,.03);
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); color: var(--text); background: rgba(76,141,255,.09); }
+  .drop b { color: var(--accent); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; }
+  .card {
+    position: relative; border: 2px solid var(--line); border-radius: 10px; overflow: hidden;
+    background: #fff; cursor: pointer; transition: .15s; aspect-ratio: 3 / 4;
+  }
+  .card:hover { border-color: #46586f; }
+  .card.active { border-color: var(--accent-2); box-shadow: 0 0 0 2px rgba(34,197,94,.25); }
+  .card img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .card .tag {
+    position: absolute; left: 4px; bottom: 4px; font-size: 10px; padding: 1px 6px;
+    border-radius: 999px; background: rgba(13,17,23,.85); color: var(--text); text-transform: uppercase;
+    letter-spacing: .4px;
+  }
+  .card .kind {
+    position: absolute; right: 3px; bottom: 3px; font-size: 10px; padding: 1px 2px;
+    border-radius: 6px; background: rgba(13,17,23,.85); color: var(--text);
+    border: 1px solid var(--line); cursor: pointer; max-width: 74px;
+  }
+  .card .x {
+    position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; line-height: 1;
+    border-radius: 6px; border: none; background: rgba(13,17,23,.8); color: #fff; font-size: 13px;
+    padding: 0; display: none;
+  }
+  .card:hover .x { display: block; }
+  .card .busy {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(13,17,23,.7); color: #fff; font-size: 11px;
+  }
+  .empty { color: var(--dim); font-size: 12.5px; margin-top: 8px; }
+
+  .slider { margin-bottom: 9px; }
+  .slider label { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-bottom: 3px; }
+  .slider label b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 500; }
+  input[type=range] {
+    -webkit-appearance: none; width: 100%; height: 4px; border-radius: 4px;
+    background: #2c3644; outline: none; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--accent); cursor: pointer; border: 2px solid var(--panel);
+  }
+  details { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 9px; }
+  details:first-of-type { border-top: none; margin-top: 0; padding-top: 0; }
+  summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text); list-style: none; padding: 3px 0; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "\25B8"; color: var(--dim); margin-right: 6px; display: inline-block; transition: .15s; }
+  details[open] summary::before { transform: rotate(90deg); }
+  details .body { padding-top: 9px; }
+
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 16px; font-size: 13px; z-index: 100; box-shadow: 0 8px 28px rgba(0,0,0,.5);
+    opacity: 0; pointer-events: none; transition: .2s; max-width: 70vw;
+  }
+  .toast.show { opacity: 1; }
+  .toast.err { border-color: var(--bad); }
+  .hint { color: var(--dim); font-size: 11.5px; margin-top: 6px; }
+  .log { font-size: 11px; color: var(--dim); margin-top: 8px; max-height: 76px; overflow: auto; font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cloth<span>Changer</span></h1>
+  <div class="chips">
+    <div class="chip" id="chip-fps">fps <b>--</b></div>
+    <div class="chip" id="chip-person">person <b>--</b></div>
+    <div class="chip" id="chip-lat">latency <b>--</b></div>
+    <div class="chip" id="chip-seg">seg <b>--</b></div>
+    <div class="chip" id="chip-pose">pose <b>--</b></div>
+    <div class="chip" id="chip-mat">matting <b>--</b></div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="stage">
+      <img id="stream" alt="live try-on stream" />
+      <div class="overlay" id="overlay">
+        <div class="big">Waiting for the camera...</div>
+        <div id="overlay-msg">If this persists, run <code>python run.py sources</code> to check camera access.</div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:12px">
+      <div class="row">
+        <button class="primary" id="btn-toggle">Pause try-on</button>
+        <button id="btn-snap">Snapshot</button>
+        <button id="btn-hd">High-quality render</button>
+        <button class="ghost" id="btn-save">Save settings</button>
+        <label class="row" style="gap:5px; color:var(--dim); font-size:12.5px">
+          <input type="checkbox" id="chk-mirror" checked /> mirror
+        </label>
+        <label class="row" style="gap:5px; color:var(--dim); font-size:12.5px">
+          <input type="checkbox" id="chk-hud" checked /> hud
+        </label>
+      </div>
+      <div class="row">
+        <label class="row" style="gap:6px; font-size:12.5px; color:var(--dim)">
+          source
+          <select id="sel-source"><option value="0">camera 0</option><option value="demo">demo figure</option></select>
+        </label>
+        <label class="row" style="gap:6px; font-size:12.5px; color:var(--dim)">
+          quality
+          <select id="sel-quality">
+            <option value="fast">fast</option>
+            <option value="balanced" selected>balanced</option>
+            <option value="quality">quality</option>
+          </select>
+        </label>
+        <label class="row" style="gap:6px; font-size:12.5px; color:var(--dim)">
+          infer every
+          <select id="sel-every">
+            <option>1</option><option selected>2</option><option>3</option><option>4</option>
+          </select>
+        </label>
+        <label class="row" style="gap:6px; font-size:12.5px; color:var(--dim)">
+          capture
+          <select id="sel-size">
+            <option value="640x480">640x480 (fastest)</option>
+            <option value="960x540">960x540</option>
+            <option value="1280x720" selected>1280x720</option>
+            <option value="1920x1080">1920x1080 (slowest)</option>
+          </select>
+        </label>
+      </div>
+      <div class="hint" id="hint-line"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Wardrobe</h2>
+      <div class="drop" id="drop">
+        <div>Drop clothing photos here, or <b>click to choose</b></div>
+        <div class="hint">PNG / JPG / WEBP &middot; background is removed automatically</div>
+      </div>
+      <input type="file" id="file" accept="image/*" multiple hidden />
+      <div class="row" style="margin-top:9px">
+        <label class="row" style="gap:6px; font-size:12.5px; color:var(--dim)">
+          type
+          <select id="sel-type">
+            <option value="">auto-detect</option>
+            <option value="upper">top / shirt</option>
+            <option value="lower">pants / skirt</option>
+            <option value="dress">dress</option>
+            <option value="outer">jacket</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty">No garments yet. Add a photo of a shirt to start.</div>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Controls</h2>
+      <div id="sliders"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Pipeline</h2>
+      <div id="backends" class="hint"></div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const SLIDER_GROUPS = [
+  { name: "Fit", open: true, items: [
+    ["warp","scale","size",0.4,2.0,0.01],
+    ["warp","offset_x","shift L/R",-0.5,0.5,0.01],
+    ["warp","offset_y","shift up/down",-0.4,0.4,0.01],
+    ["warp","shoulder_pad","shoulder looseness",0,0.35,0.005],
+    ["warp","hem_overshoot","length below hip",0,0.8,0.01],
+    ["warp","vertical_fit","stretch to body",0,1,0.01],
+  ]},
+  { name: "Drape", open: true, items: [
+    ["warp","silhouette_follow","hug body silhouette",0,1,0.01],
+    ["warp","sleeve_gain","max width gain",0,1.2,0.01],
+    ["warp","wrinkle_strength","wrinkles",0,1,0.01],
+    ["warp","temporal_smoothing","anti-jitter",0,0.95,0.01],
+  ]},
+  { name: "Blending", open: true, items: [
+    ["blend","opacity","opacity",0,1,0.01],
+    ["blend","occlude","hide clothing underneath",0,1,0.01],
+    ["blend","occlude_blur","under-layer flatten",0.01,0.25,0.01],
+    ["blend","shading_transfer","shadow pickup",0,1,0.01],
+    ["blend","color_transfer","exposure match",0,1,0.01],
+    ["blend","feather","edge feather",0,41,1],
+    ["blend","mask_erode","edge shrink",0,12,1],
+  ]},
+  { name: "Detection", open: false, items: [
+    ["model","conf","min confidence",0.05,0.9,0.01],
+    ["model","iou","overlap (iou)",0.1,0.9,0.01],
+  ]},
+];
+
+const $ = id => document.getElementById(id);
+let params = {};
+let status = null;
+let paused = false;
+
+function toast(msg, isErr) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = "toast show" + (isErr ? " err" : "");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => { t.className = "toast"; }, 3600);
+}
+
+function log(msg) {
+  const l = $("log");
+  l.textContent = ((msg + "\n") + l.textContent).split("\n").slice(0, 8).join("\n");
+}
+
+function buildSliders() {
+  const host = $("sliders");
+  host.innerHTML = "";
+  SLIDER_GROUPS.forEach((group, gi) => {
+    const d = document.createElement("details");
+    d.open = group.open;
+    const s = document.createElement("summary");
+    s.textContent = group.name;
+    d.appendChild(s);
+    const body = document.createElement("div");
+    body.className = "body";
+    group.items.forEach(([section, key, label, lo, hi, step]) => {
+      const wrap = document.createElement("div");
+      wrap.className = "slider";
+      const value = (params[section] || {})[key];
+      wrap.innerHTML =
+        `<label><span>${label}</span><b id="v-${section}-${key}">${fmt(value, step)}</b></label>` +
+        `<input type="range" id="s-${section}-${key}" min="${lo}" max="${hi}" step="${step}" value="${value}">`;
+      body.appendChild(wrap);
+      const input = wrap.querySelector("input");
+      const out = wrap.querySelector("b");
+      input.addEventListener("input", () => {
+        out.textContent = fmt(parseFloat(input.value), step);
+      });
+      input.addEventListener("change", () => {
+        pushParams(section, { [key]: parseFloat(input.value) });
+      });
+    });
+    d.appendChild(body);
+    host.appendChild(d);
+  });
+}
+
+function fmt(v, step) {
+  if (v === undefined || v === null) return "--";
+  const n = parseFloat(v);
+  if (step >= 1) return n.toFixed(0);
+  if (step >= 0.01) return n.toFixed(2);
+  return n.toFixed(3);
+}
+
+async function pushParams(section, values) {
+  try {
+    const r = await fetch("/api/params", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [section]: values }),
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+  } catch (e) {
+    toast("Could not apply setting: " + e.message, true);
+  }
+}
+
+function renderGarments(list) {
+  const grid = $("grid");
+  const active = status ? status.active : null;
+  grid.innerHTML = "";
+  $("empty").style.display = list.length ? "none" : "block";
+  list.forEach(g => {
+    const card = document.createElement("div");
+    card.className = "card" + (g.id === active ? " active" : "");
+    card.title = `${g.name} (${g.type})`;
+    card.innerHTML =
+      `<img src="/api/garments/${g.id}/flat.png" alt="${g.name}" loading="lazy">` +
+      `<div class="tag">${g.type}</div>` +
+      `<select class="kind" title="how this garment is worn">` +
+        ["upper","lower","dress","outer"].map(t =>
+          `<option value="${t}"${t === g.type ? " selected" : ""}>${t}</option>`).join("") +
+      `</select>` +
+      `<button class="x" title="remove">&times;</button>`;
+    card.addEventListener("click", async ev => {
+      if (ev.target.classList.contains("x") || ev.target.classList.contains("kind")) return;
+      const r = await fetch(`/api/garments/${g.id}/select`, { method: "POST" });
+      if (r.ok) { toast("Wearing " + g.name); refresh(); }
+    });
+    card.querySelector(".kind").addEventListener("click", ev => ev.stopPropagation());
+    card.querySelector(".kind").addEventListener("change", async ev => {
+      ev.stopPropagation();
+      const t = ev.target.value;
+      const r = await fetch(`/api/garments/${g.id}/type?type=${encodeURIComponent(t)}`, { method: "POST" });
+      if (r.ok) { toast(`${g.name} is now worn as ${t}`); refresh(); }
+      else toast("Could not change type", true);
+    });
+    card.querySelector(".x").addEventListener("click", async ev => {
+      ev.stopPropagation();
+      const r = await fetch(`/api/garments/${g.id}`, { method: "DELETE" });
+      if (r.ok) { toast("Removed " + g.name); refresh(); }
+    });
+    grid.appendChild(card);
+  });
+}
+
+async function upload(files) {
+  const type = $("sel-type").value;
+  for (const file of files) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<div class="busy">cutting out...</div>`;
+    $("grid").appendChild(card);
+    try {
+      const url = `/api/garments?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(type)}`;
+      const r = await fetch(url, { method: "POST", body: file });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "upload failed");
+      log(`+ ${data.garment.name} [${data.garment.type}] ${data.garment.width}x${data.garment.height}`);
+      toast(`Added ${data.garment.name} (${data.garment.type})`);
+    } catch (e) {
+      card.remove();
+      log(`! ${file.name}: ${e.message}`);
+      toast("Upload failed: " + e.message, true);
+    }
+  }
+  refresh();
+}
+
+function renderStatus(s) {
+  const st = s.stats || {};
+  const b = s.backends || {};
+  const setChip = (id, label, value, cls) => {
+    const el = $(id);
+    el.className = "chip" + (cls ? " " + cls : "");
+    el.innerHTML = `${label} <b>${value}</b>`;
+  };
+  setChip("chip-fps", "fps", st.fps ? st.fps.toFixed(0) : "--", st.fps >= 12 ? "ok" : st.fps > 0 ? "warn" : "");
+  setChip("chip-person", "person", st.person ? "yes" : "no", st.person ? "ok" : "warn");
+  setChip("chip-lat", "latency", st.total_ms ? st.total_ms.toFixed(0) + " ms" : "--",
+          st.total_ms && st.total_ms < 90 ? "ok" : st.total_ms ? "warn" : "");
+  setChip("chip-seg", "seg", shortBackend(b.segmenter));
+  setChip("chip-pose", "pose", shortBackend(b.poser));
+  setChip("chip-mat", "matting", b.matting || "--");
+
+  const bits = [];
+  if (b.gpu) bits.push(`${b.gpu} (${b.vram_gb} GB)`);
+  bits.push(`device ${b.device}`);
+  if (b.seg_finetuned) bits.push("using FINE-TUNED segmentation weights");
+  bits.push("person detected" in st ? "" : "");
+  $("backends").textContent = bits.filter(Boolean).join("  |  ");
+
+  const hint = [];
+  if (st.error) hint.push("source error: " + st.error);
+  else if (!st.running) hint.push("stream stopped");
+  else if (st.reason) hint.push(st.reason);
+  if (st.garment) hint.push("wardrobe: " + st.garment);
+  $("hint-line").textContent = hint.join("   ");
+
+  const img = $("stream");
+  const ov = $("overlay");
+  if (st.error) {
+    ov.classList.remove("hidden");
+    $("overlay-msg").textContent = st.error;
+    if (img.dataset.on === "1") { img.dataset.on = "0"; img.removeAttribute("src"); }
+  } else if (img.dataset.on !== "1") {
+    img.dataset.on = "1";
+    img.src = "/api/stream?t=" + Date.now();
+    ov.classList.add("hidden");
+  }
+}
+
+function shortBackend(name) {
+  if (!name) return "--";
+  if (name.startsWith("ultralytics:")) return name.replace("ultralytics:", "yolo ");
+  if (name.startsWith("torchvision:")) return "tv " + name.replace("torchvision:", "").split("_")[0];
+  return name;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    status = await r.json();
+  } catch (e) {
+    return;
+  }
+  if (!Object.keys(params).length) {
+    params = status.params || {};
+    buildSliders();
+    const q = (status.live && status.live.quality_mode) || "balanced";
+    $("sel-quality").value = q;
+  }
+  renderStatus(status);
+  renderGarments(status.garments || []);
+}
+
+$("drop").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", e => {
+  if (e.target.files.length) upload([...e.target.files]);
+  e.target.value = "";
+});
+["dragenter", "dragover"].forEach(ev =>
+  $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.add("over"); })
+);
+["dragleave", "drop"].forEach(ev =>
+  $("drop").addEventListener(ev, e => { e.preventDefault(); $("drop").classList.remove("over"); })
+);
+$("drop").addEventListener("drop", e => {
+  const files = [...(e.dataTransfer.files || [])].filter(f => f.type.startsWith("image/"));
+  if (files.length) upload(files);
+});
+
+$("btn-toggle").addEventListener("click", async () => {
+  paused = !paused;
+  $("btn-toggle").textContent = paused ? "Resume try-on" : "Pause try-on";
+  await fetch("/api/live", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled: !paused }),
+  });
+});
+$("btn-snap").addEventListener("click", async () => {
+  const r = await fetch("/api/snapshot", { method: "POST" });
+  const d = await r.json().catch(() => ({}));
+  toast(r.ok ? "Saved " + d.path : "Snapshot failed", !r.ok);
+});
+$("btn-hd").addEventListener("click", async () => {
+  toast("Rendering at full quality...");
+  const r = await fetch("/api/reprocess", { method: "POST" });
+  const d = await r.json().catch(() => ({}));
+  toast(r.ok ? "Saved " + d.path : "Render failed", !r.ok);
+  if (r.ok) log("render -> " + d.path);
+});
+$("btn-save").addEventListener("click", async () => {
+  const r = await fetch("/api/config/save", { method: "POST" });
+  const d = await r.json().catch(() => ({}));
+  toast(r.ok ? "Settings saved" : "Save failed", !r.ok);
+});
+$("chk-mirror").addEventListener("change", e => {
+  fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mirror: e.target.checked }) });
+});
+$("chk-hud").addEventListener("change", e => {
+  fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hud: e.target.checked }) });
+});
+$("sel-quality").addEventListener("change", e => {
+  fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ quality_mode: e.target.value }) });
+});
+$("sel-every").addEventListener("change", e => {
+  fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ infer_every: parseInt(e.target.value, 10) }) });
+});
+$("sel-source").addEventListener("change", async e => {
+  const r = await fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: e.target.value }) });
+  if (!r.ok) toast("Could not open source", true);
+  $("stream").dataset.on = "0";
+  $("stream").removeAttribute("src");
+  refresh();
+});
+$("sel-size").addEventListener("change", async e => {
+  const r = await fetch("/api/live", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ capture_size: e.target.value }) });
+  if (!r.ok) toast("Could not change capture size", true);
+  else toast("Capture now " + e.target.value + " - reopen the page if the stream stalls");
+  $("stream").dataset.on = "0";
+  $("stream").removeAttribute("src");
+  refresh();
+});
+
+fetch("/api/sources").then(r => r.json()).then(d => {
+  const sel = $("sel-source");
+  (d.cameras || []).forEach(idx => {
+    if (![...sel.options].some(o => o.value === String(idx))) {
+      const o = document.createElement("option");
+      o.value = String(idx); o.textContent = "camera " + idx;
+      sel.appendChild(o);
+    }
+  });
+  if (d.current) sel.value = d.current;
+}).catch(() => {});
+
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

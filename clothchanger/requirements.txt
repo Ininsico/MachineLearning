@@ -1,0 +1,23 @@
+# Core (already present on most CUDA boxes)
+torch>=2.1
+torchvision>=0.16
+opencv-python>=4.8
+numpy>=1.24
+scipy>=1.10
+pillow>=10.0
+
+# Live server
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+
+# Preferred detector / pose backend (falls back to torchvision if absent)
+ultralytics>=8.2.0
+
+# Garment background removal (falls back to SAM / GrabCut if absent)
+rembg>=2.0.50
+onnxruntime>=1.17
+
+# Optional: SAM-based matting fallback + HF model downloads
+transformers>=4.38
+safetensors>=0.4

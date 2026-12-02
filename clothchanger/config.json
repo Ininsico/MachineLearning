@@ -1,0 +1,60 @@
+{
+  "model": {
+    "seg_weights": "",
+    "pose_weights": "",
+    "seg_imgsz": 640,
+    "pose_imgsz": 640,
+    "conf": 0.25,
+    "iou": 0.45,
+    "device": "auto",
+    "max_det": 8,
+    "prefer_ultralytics": true
+  },
+  "garment": {
+    "matting_backend": "auto",
+    "target_height": 1024,
+    "cache_size": 32,
+    "default_type": "upper"
+  },
+  "warp": {
+    "shoulder_pad": 0.06,
+    "hem_overshoot": 0.12,
+    "sleeve_gain": 0.55,
+    "silhouette_follow": 0.75,
+    "vertical_fit": 0.7,
+    "wrinkle_strength": 0.35,
+    "wrinkle_scale": 0.055,
+    "temporal_smoothing": 0.55,
+    "scale": 1.0,
+    "offset_x": 0.0,
+    "offset_y": 0.0
+  },
+  "blend": {
+    "feather": 9,
+    "color_transfer": 0.55,
+    "shading_transfer": 0.65,
+    "shading_blur": 41,
+    "opacity": 1.0,
+    "mask_erode": 2
+  },
+  "live": {
+    "source": "0",
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "infer_every": 2,
+    "fast_imgsz": 416,
+    "quality_imgsz": 640,
+    "jpeg_quality": 80,
+    "quality_mode": "balanced",
+    "max_stream_fps": 30,
+    "mirror": true
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8000,
+    "open_browser": true
+  },
+  "output_dir": "C:\\Users\\Administrator\\Documents\\MachineLearning\\clothchanger\\output",
+  "garment_dir": "C:\\Users\\Administrator\\Documents\\MachineLearning\\clothchanger\\assets\\garments"
+}
