@@ -17,6 +17,19 @@
 #   phyloseq_object.rds      the phyloseq object as returned by getResult()
 #   acquisition_info.json    run provenance
 # ---------------------------------------------------------------------------
+# ROLE IN THE PIPELINE
+#   Data retrieval only. Invoked by src/acquire_fallback.py:acquire_via_r_mgnify()
+#   as acquisition strategy "mgnify_r", the first entry of
+#   acquisition.strategy_order. The script queries MGnify, aggregates the OTU
+#   table to genus rank and exports it; all filtering thresholds, zero handling
+#   and transformations belong to the Python preprocessing stage, not here.
+#
+#   Output contract: <outdir>/genus_counts.csv is a genera x samples count
+#   matrix with the genus names in the first column, because the Python side
+#   reads it with read_csv(index_col=0) and treats the columns as samples.
+#   Exit status 0 together with that file is what the caller treats as success;
+#   any failure leaves it to fall back to the next acquisition strategy.
+# ---------------------------------------------------------------------------
 
 suppressPackageStartupMessages({
   library(MGnifyR)

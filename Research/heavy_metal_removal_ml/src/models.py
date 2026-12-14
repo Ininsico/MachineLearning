@@ -27,6 +27,13 @@ from .logging_utils import get_logger
 
 
 def _as_hidden_layers(value) -> tuple:
+    """Normalise the many shapes a hidden-layer spec can take into a tuple of ints.
+
+    YAML turns ``[64, 32]`` into a list, a single-unit network arrives as an int,
+    and GridSearchCV candidates are frequently nested one level deeper
+    (``[[64, 32]]``). All three are collapsed to ``(64, 32)`` so the value can be
+    handed to either backend unchanged.
+    """
     if isinstance(value, (list, tuple)):
         if len(value) == 0:
             return ()
@@ -132,6 +139,11 @@ def make_mlp_classifier(cfg, seed: int, **overrides) -> BaseEstimator:
 
 
 def make_mlp_regressor(cfg, seed: int, **overrides) -> MLPRegressor:
+    """Construct the Track C regressor from ``model.mlp_regressor``.
+
+    ``overrides`` are applied last so callers (and the grid search) can replace
+    individual hyper-parameters without mutating the configuration.
+    """
     mcfg = cfg.model.mlp_regressor
     params = dict(
         hidden_layer_sizes=_as_hidden_layers(mcfg.hidden_layer_sizes),
@@ -217,6 +229,12 @@ def build_pipeline(estimator: BaseEstimator, cfg, task: str, n_features: int) ->
 
 
 def make_cv(cfg, n_splits: Optional[int] = None) -> StratifiedKFold:
+    """Build the stratified k-fold splitter used everywhere in the pipeline.
+
+    ``n_splits`` overrides the configured fold count so the caller can pass the
+    value already capped by ``assess_class_balance``. Shuffling uses the project
+    seed, which keeps fold membership identical across runs.
+    """
     ccfg = cfg.model.cv
     return StratifiedKFold(
         n_splits=int(n_splits or ccfg.folds),
@@ -243,6 +261,13 @@ REGRESSION_SCORERS = {
 
 @dataclass
 class ModelResult:
+    """Outcome of one cross-validation or grid-search run.
+
+    ``cv_summary`` holds mean/std per metric (the table that gets logged and
+    exported), ``fold_scores`` the per-fold long form, and ``fitted_pipeline`` is
+    only populated by searches that refit on the full training set.
+    """
+
     name: str
     cv_summary: pd.DataFrame
     fold_scores: pd.DataFrame
@@ -297,12 +322,20 @@ def cross_validate_model(
     task: str = "classification",
     n_splits: Optional[int] = None,
 ) -> ModelResult:
+    """Cross-validate one estimator and return per-fold and summarised scores.
+
+    The estimator is wrapped in ``build_pipeline`` first, so scaling and feature
+    selection are fitted inside every fold. ``error_score="raise"`` is deliberate:
+    a fold that cannot be scored is a bug to surface, not a NaN to average over.
+    """
     logger = get_logger()
     pipeline = build_pipeline(estimator, cfg, task, X.shape[1])
     cv = make_cv(cfg, n_splits)
     scoring = CLASSIFICATION_SCORERS if task == "classification" else REGRESSION_SCORERS
 
     started = time.perf_counter()
+    # sklearn emits convergence and undefined-metric warnings on this small dataset;
+    # they are expected and would otherwise bury the pipeline's own log lines.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         scores = cross_validate(
@@ -357,6 +390,9 @@ def tune_mlp(
     grid = {}
     for key, value in dict(gcfg.param_grid).items():
         candidates = list(value)
+        # Hidden-layer sizes must reach the estimator as tuples of ints: a YAML
+        # candidate such as [64, 32] would otherwise be passed as a list and a
+        # single-integer candidate as a bare int, which sklearn rejects.
         if key.endswith("hidden_layer_sizes"):
             candidates = [tuple(int(u) for u in (c[0] if isinstance(c, list) and c and isinstance(c[0], list) else c))
                           if isinstance(c, list) else (int(c),) for c in candidates]

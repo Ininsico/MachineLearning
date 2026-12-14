@@ -21,6 +21,8 @@ MODELS_DIR = ROOT / "models"
 HF = "https://huggingface.co/Ultralytics/{repo}/resolve/main/{name}"
 GH = "https://github.com/ultralytics/assets/releases/download/{tag}/{name}"
 
+# Weight name -> mirror URLs, tried in order. Hugging Face first because it is
+# usually faster, GitHub as the fallback.
 CATALOG = {
     "yolo11n-seg.pt": [HF.format(repo="YOLO11", name="yolo11n-seg.pt"), GH.format(tag="v8.3.0", name="yolo11n-seg.pt")],
     "yolo11s-seg.pt": [HF.format(repo="YOLO11", name="yolo11s-seg.pt"), GH.format(tag="v8.3.0", name="yolo11s-seg.pt")],
@@ -32,6 +34,13 @@ DEFAULT = ["yolo11n-seg.pt", "yolo11n-pose.pt"]
 
 
 def download(url: str, target: Path, timeout: float = 30.0) -> bool:
+    """Stream ``url`` into ``target``; True when the file looks complete.
+
+    The data is written to a ``.part`` file and only renamed into place once the
+    download finished, so an interrupted transfer never leaves a truncated
+    checkpoint that would later be loaded as if it were valid. Transfers smaller
+    than ~100 kB are treated as an error page rather than a model.
+    """
     tmp = target.with_suffix(target.suffix + ".part")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -39,6 +48,8 @@ def download(url: str, target: Path, timeout: float = 30.0) -> bool:
         with urllib.request.urlopen(req, timeout=timeout) as response, open(tmp, "wb") as fh:
             total = 0
             last = t0
+            # Read in 256 kB chunks so progress can be reported without slowing
+            # the transfer down.
             while True:
                 chunk = response.read(262144)
                 if not chunk:
@@ -57,6 +68,8 @@ def download(url: str, target: Path, timeout: float = 30.0) -> bool:
         return True
     except Exception as exc:
         print(f"  failed: {exc}", flush=True)
+        # Never leave a partial file behind: a 0-byte .part would be ignored by
+        # the registry, but a stale one is just confusing.
         if tmp.exists():
             try:
                 tmp.unlink()
@@ -66,6 +79,11 @@ def download(url: str, target: Path, timeout: float = 30.0) -> bool:
 
 
 def ensure(name: str, force: bool = False) -> bool:
+    """Make sure ``name`` exists in ``models/``, downloading it if necessary.
+
+    An existing file larger than 100 kB is accepted as-is unless ``force`` is
+    set. Returns False for an unknown name or when every mirror fails.
+    """
     target = MODELS_DIR / name
     if target.is_file() and target.stat().st_size > 100_000 and not force:
         print(f"[ok] {name} already present ({target.stat().st_size/1e6:.2f} MB)", flush=True)
@@ -83,6 +101,7 @@ def ensure(name: str, force: bool = False) -> bool:
 
 
 def main() -> int:
+    """CLI: download the requested weights (or list what is already there)."""
     parser = argparse.ArgumentParser(description="Download ClothChanger model weights")
     parser.add_argument("--size", choices=["n", "s"], default="n")
     parser.add_argument("--force", action="store_true")
@@ -98,6 +117,7 @@ def main() -> int:
             print(f"  {path.name:24} {path.stat().st_size/1e6:6.2f} MB")
         return 0
 
+    # "-n-" in the default names is rewritten to the requested size.
     names = args.names or [n.replace("-n-", f"-{args.size}-") for n in DEFAULT]
     ok = all(ensure(n, args.force) for n in names)
     return 0 if ok else 1

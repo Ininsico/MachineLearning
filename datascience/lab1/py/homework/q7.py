@@ -1,3 +1,5 @@
+"""Lab 1 homework Q7: first n Fibonacci numbers, generated iteratively."""
+
 n = int(input("How many terms? (default 10): ").strip() or 10)
 
 a = 0

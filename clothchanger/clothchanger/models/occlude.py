@@ -1,3 +1,11 @@
+"""Remove the clothing being replaced before the new garment is composited.
+
+This stage runs between segmentation/pose and the warp, and it is what fixes the
+"two shirts at once" artefact: without it the person's real shirt stays visible
+at the neckline, on the shoulders, on the sleeves and wherever the new
+silhouette is narrower than the old one.
+"""
+
 from __future__ import annotations
 
 import cv2
@@ -20,10 +28,12 @@ class BodyOccluder:
     """
 
     def __init__(self, config: BlendConfig | None = None) -> None:
+        """Store the blend config (the ``occlude*`` settings belong to it)."""
         self.config = config or BlendConfig()
 
     @staticmethod
     def _ordered(pose: PoseResult, a: str, b: str) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Return the pair ordered by x so "left"/"right" match image space."""
         pa = pose.point(a)
         pb = pose.point(b)
         if pa is None or pb is None:
@@ -37,6 +47,18 @@ class BodyOccluder:
         garment_type: GarmentType,
         frame_shape: tuple[int, int],
     ) -> np.ndarray | None:
+        """Build the 0/255 mask of body area the garment will cover.
+
+        Returns None when the pose is too weak (shoulders missing or too small),
+        when there is no person mask, or when the polygon ends up covering an
+        implausible fraction of the frame - a wrong region is worse than none,
+        because it would erase a piece of the person.
+
+        The region is a trapezoid anchored on the shoulders and reaching down to
+        the hips (upper garments) or to the knees/ankles (lower garments), with
+        the arms added as thick lines for sleeves. It is then intersected with a
+        slightly dilated person mask so it never spills onto the background.
+        """
         h, w = frame_shape[:2]
         sl, sr = self._ordered(pose, "left_shoulder", "right_shoulder")
         if sl is None or sr is None:
@@ -49,6 +71,7 @@ class BodyOccluder:
         shoulder_mid = (sl + sr) * 0.5
         hl, hr = self._ordered(pose, "left_hip", "right_hip")
         if hl is None or hr is None:
+            # Synthesise hips one shoulder-width-and-a-bit below the shoulders.
             hl = sl + np.array([0.0, sh_px * 1.15], np.float32)
             hr = sr + np.array([0.0, sh_px * 1.15], np.float32)
         hip_mid = (hl + hr) * 0.5
@@ -61,10 +84,13 @@ class BodyOccluder:
 
         is_lower = garment_type == GarmentType.LOWER
         long_body = garment_type in (GarmentType.DRESS, GarmentType.FULL, GarmentType.OUTER)
+        # Lateral overshoot so the region reaches past the silhouette edges
+        # (sleeves, the side of a jacket) instead of stopping inside them.
         out_unit = shoulder_unit * (sh_px * 0.22)
 
         if is_lower:
             hip_unit = shoulder_unit * (sh_px * 0.20)
+            # Start above the hips so a waistband is covered too.
             top_l = hl - hip_unit - axis * (torso_len * 0.35)
             top_r = hr + hip_unit - axis * (torso_len * 0.35)
             kl = pose.point("left_knee")
@@ -78,7 +104,9 @@ class BodyOccluder:
                 bot_l = hl - hip_unit + axis * (torso_len * 1.15)
                 bot_r = hr + hip_unit + axis * (torso_len * 1.15)
         else:
+            # Shirts stop just below the hips, coats and dresses considerably lower.
             drop = torso_len * (0.42 if long_body else 0.10)
+            # Start above the shoulders so the collar area is covered.
             top_l = sl - out_unit - axis * (sh_px * 0.30)
             top_r = sr + out_unit - axis * (sh_px * 0.30)
             bot_l = hl - out_unit + axis * drop
@@ -89,6 +117,8 @@ class BodyOccluder:
         cv2.fillPoly(region, [polygon.astype(np.int32)], 255, cv2.LINE_AA)
 
         if not is_lower:
+            # Arms are outside the torso trapezoid; draw them as thick segments
+            # from shoulder to elbow so long sleeves are covered as well.
             arm_thickness = max(6, int(sh_px * 0.42))
             for shoulder, elbow in (
                 (sl, pose.point("left_elbow")),
@@ -107,12 +137,17 @@ class BodyOccluder:
         person = seg.person_mask
         if person.size == 0 or not person.any():
             return None
+        # Grow the person mask by ~10% of the shoulder width before intersecting:
+        # the segmentation edge sits inside the outline, and flattening up to the
+        # true edge is what removes the halo of the old clothing.
         grow = max(3, int(sh_px * 0.10) | 1)
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))
         body = cv2.dilate(person, kernel, iterations=1)
         region = cv2.bitwise_and(region, body)
 
         coverage = float((region > 0).mean())
+        # Sanity band: a real torso is a few percent of the frame; anything under
+        # 0.2% or over 75% means the pose was bad.
         if coverage < 0.002 or coverage > 0.75:
             return None
         return region
@@ -124,6 +159,8 @@ class BodyOccluder:
         if amount <= 0.0:
             return frame_bgr
 
+        # Restrict the work to the region's bounding box; the mask itself is
+        # usually a small part of the frame.
         rows = np.where((region > 0).any(axis=1))[0]
         cols = np.where((region > 0).any(axis=0))[0]
         if rows.size == 0 or cols.size == 0:
@@ -141,16 +178,21 @@ class BodyOccluder:
         mask = region[y0:y1, x0:x1]
         rh, rw = mask.shape[:2]
 
+        # Wide low-pass on a downscaled copy: the flattened patch has to keep the
+        # body's overall shading but lose every clothing detail.
         factor = max(1, int(min(rh, rw) / 80.0))
         if factor > 1:
             sw, sh = max(1, rw // factor), max(1, rh // factor)
             small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_AREA)
         else:
             small = roi
+        # occlude_blur is a fraction of the patch size, so the blur looks the
+        # same on a close-up and on a full-body shot.
         sigma = max(2.0, float(cfg.occlude_blur) * min(small.shape[:2]))
         flat_small = cv2.GaussianBlur(small, (0, 0), sigma)
         flat = cv2.resize(flat_small, (rw, rh), interpolation=cv2.INTER_LINEAR)
 
+        # Feather the region edge, then scale by the occlude amount.
         feather = max(1, int(cfg.occlude_feather) | 1)
         soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (feather, feather), 0) * amount
         soft = np.clip(soft, 0.0, 1.0)

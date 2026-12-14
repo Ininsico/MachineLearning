@@ -1,3 +1,23 @@
+"""Command line entry point for ClothChanger.
+
+`run.py` is a thin wrapper around :func:`main` here. The sub-commands cover the
+whole lifecycle of the live try-on pipeline:
+
+* ``serve``    - run the FastAPI + browser UI (the default command)
+* ``info``     - print which model backends/weights are available
+* ``sources``  - probe camera indexes so you know what to pass to ``--source``
+* ``image``    - run the pipeline once over a still photo
+* ``video``    - run the pipeline over a video file and render an mp4
+* ``weights``  - download the YOLO checkpoints
+* ``train``    - fine-tune the segmentation model (see scripts/train_seg.py)
+* ``prepare``  - auto-label photos into a YOLO dataset (scripts/prepare_dataset.py)
+* ``save-config`` - persist the current configuration to config.json
+
+Every handler receives the parsed ``argparse`` namespace plus the loaded
+:class:`~clothchanger.config.Config`, applies its overrides to that config, and
+returns a process exit code.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -14,6 +34,7 @@ from .pipeline import TryOnPipeline
 
 
 def _print_backends(cfg: Config) -> None:
+    """Print a human-readable table of the optional dependencies and weights."""
     report = backend_report(cfg.model)
     print("backends")
     for key in ("torch", "torchvision", "ultralytics", "onnxruntime", "rembg", "transformers"):
@@ -29,6 +50,7 @@ def _print_backends(cfg: Config) -> None:
 
 
 def cmd_serve(args: argparse.Namespace, cfg: Config) -> int:
+    """Start the live web UI, letting CLI flags override the loaded config."""
     from .app.server import main as serve
 
     if args.source is not None:
@@ -48,6 +70,7 @@ def cmd_serve(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_info(args: argparse.Namespace, cfg: Config) -> int:
+    """Print the backend report followed by the operative config sections."""
     _print_backends(cfg)
     print("\nconfig")
     data = cfg.to_dict()
@@ -57,9 +80,18 @@ def cmd_info(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_sources(args: argparse.Namespace, cfg: Config) -> int:
+    """Probe camera indexes 0-4 and report which ones actually deliver frames.
+
+    A device that opens but never returns a frame is common (virtual cameras,
+    cameras held by another app), so each index is read three times and only
+    counted as usable when a frame really arrives. Exit code 1 means no camera
+    was found, which makes the command scriptable.
+    """
     print("probing camera indexes 0-4 ...")
     found = []
     for idx in range(5):
+        # DirectShow is the backend that reliably enumerates webcams on Windows;
+        # the default MSMF backend often reports indexes that cannot be opened.
         cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
         opened = cap.isOpened()
         frames = 0
@@ -84,6 +116,11 @@ def cmd_sources(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_image(args: argparse.Namespace, cfg: Config) -> int:
+    """Run one full-quality try-on pass over a still photo and save a PNG.
+
+    Exit codes: 0 success, 1 encode failure, 2 bad arguments or unreadable
+    input, 3 the image was processed but no person was detected in it.
+    """
     if not args.person:
         print("error: --person is required", file=sys.stderr)
         return 2
@@ -98,6 +135,7 @@ def cmd_image(args: argparse.Namespace, cfg: Config) -> int:
         return 2
 
     pipeline = TryOnPipeline(cfg)
+    # fromfile + imdecode rather than imread so unicode paths work on Windows.
     raw = np.fromfile(args.person, dtype=np.uint8)
     frame = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED)
     if frame is None:
@@ -130,6 +168,11 @@ def cmd_image(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_video(args: argparse.Namespace, cfg: Config) -> int:
+    """Render a try-on over every frame of a video file into a new mp4.
+
+    Defaults to the fast quality mode because offline rendering only needs the
+    output to look right at playback speed, and reports progress every 25 frames.
+    """
     if not args.input or not args.garment:
         print("error: --input and --garment are required", file=sys.stderr)
         return 2
@@ -149,6 +192,7 @@ def cmd_video(args: argparse.Namespace, cfg: Config) -> int:
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     out_path = args.output or str(Path(cfg.output_dir) / "renders" / f"{Path(args.input).stem}-tryon.mp4")
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    # mp4v is the MPEG-4 codec shipped with OpenCV; it needs no external binary.
     writer = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
     if not writer.isOpened():
         cap.release()
@@ -174,6 +218,8 @@ def cmd_video(args: argparse.Namespace, cfg: Config) -> int:
     except KeyboardInterrupt:
         print("interrupted")
     finally:
+        # Always release the handles, even after Ctrl-C, so the partial mp4 is
+        # finalised instead of being left truncated.
         cap.release()
         writer.release()
     print(f"wrote {out_path} ({index} frames, {processed} with a person)")
@@ -181,6 +227,7 @@ def cmd_video(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_weights(args: argparse.Namespace, cfg: Config) -> int:
+    """Download segmentation/pose weights via scripts/download_weights.py."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     from download_weights import ensure
 
@@ -194,6 +241,7 @@ def cmd_weights(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_train(args: argparse.Namespace, cfg: Config) -> int:
+    """Fine-tune the segmentation model via scripts/train_seg.py."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     try:
         from train_seg import run_training
@@ -204,6 +252,7 @@ def cmd_train(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_prepare(args: argparse.Namespace, cfg: Config) -> int:
+    """Build a clothing-segmentation dataset via scripts/prepare_dataset.py."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     try:
         import prepare_dataset
@@ -214,12 +263,14 @@ def cmd_prepare(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_save_config(args: argparse.Namespace, cfg: Config) -> int:
+    """Write the current configuration to disk."""
     path = save_config(cfg, args.path)
     print(f"wrote {path}")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the full argparse tree, including the per-command help text."""
     parser = argparse.ArgumentParser(
         prog="run.py",
         description="ClothChanger - live virtual try-on with YOLO segmentation and pose warping",
@@ -295,6 +346,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse ``argv`` (defaulting to ``sys.argv[1:]``), dispatch, return an exit code.
+
+    With no sub-command the ``serve`` command is assumed, so a bare
+    ``python run.py`` opens the web UI. Ctrl-C is translated to the conventional
+    exit code 130.
+    """
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     args = parser.parse_args(argv)

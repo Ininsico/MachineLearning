@@ -1,5 +1,12 @@
+"""Lab 1 Case Study 2: electricity bill calculator.
+
+Applies a per-unit slab rate to the consumed units and adds a fixed
+service charge to obtain the total payable amount.
+"""
+
 units = int(input("Enter units consumed (default 250): ").strip() or 250)
 
+# Slab lookup only: the selected rate is then applied to every unit.
 if units <= 100:
     rate = 10
 elif units <= 200:

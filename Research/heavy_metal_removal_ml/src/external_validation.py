@@ -43,6 +43,16 @@ from .logging_utils import get_logger
 
 @dataclass
 class SampleValidation:
+    """Aggregate validation result for one in-house sample.
+
+    ``predicted_activity_score`` is the abundance-weighted mean of the classifier's
+    per-genus probabilities, ``documented_active_fraction`` the same weighting using
+    curated labels instead of model output, and ``null_*`` the shuffled-label
+    reference used to judge whether the model adds anything to the curated list.
+    ``scorable = False`` means the sample's taxa never appear in the training
+    taxonomy; every score is NaN in that case and only ``note`` is informative.
+    """
+
     sample_id: str
     predicted_activity_score: float
     ci_low: float
@@ -75,6 +85,12 @@ def per_genus_probabilities(pipeline, X_train: pd.DataFrame, genera: Sequence[st
 
 
 def _weighted_score(weights: pd.Series, abundance: pd.Series) -> float:
+    """Abundance-weighted mean of ``weights`` over the taxa present in ``abundance``.
+
+    Taxa missing from ``weights`` contribute nothing, and a sample with no abundance
+    mass at all returns NaN rather than 0, so "not measurable" is never reported as
+    "zero activity".
+    """
     aligned = abundance.reindex(weights.index).fillna(0.0)
     total = aligned.sum()
     if total <= 0:
@@ -130,6 +146,8 @@ def score_sample(
 
     rng = np.random.default_rng(seed)
     share = (abundance_used / abundance_used.sum()).to_numpy()
+    # Bootstrap over genera, resampling in proportion to community abundance so the
+    # interval reflects uncertainty in the composition rather than in the labels.
     boot = np.array(
         [
             float((rng.choice(weights.reindex(used).to_numpy(), size=len(used), replace=True,
@@ -139,6 +157,9 @@ def score_sample(
     )
     ci_low, ci_high = np.percentile(boot, [2.5, 97.5])
 
+    # Null distribution: shuffle which genus gets which probability, keeping the
+    # abundance profile fixed. The add-one correction keeps p strictly above zero,
+    # since a permutation test can never resolve below 1/(n+1).
     shuffled_scores = np.array(
         [
             _weighted_score(
@@ -263,6 +284,8 @@ def compare_to_observed(
         sample_abundance = relative.loc[sample_id]
         for metal in metals:
             expected_series = expected_removal_from_literature(relative, efficiencies, metal)
+            # The literature expectation is a fraction of community mass that is
+            # metal-active; multiplying by 100 expresses it in removal-percent units.
             expected_pct = float(expected_series.loc[sample_id]) * 100.0
 
             subset = efficiencies[efficiencies["metal"].str.lower() == metal.lower()]
@@ -293,6 +316,8 @@ def compare_to_observed(
     frame = pd.DataFrame(rows)
     comparable = frame.dropna(subset=["expected_removal_pct", "observed_removal_pct"])
     frame.attrs["n_comparable"] = int(len(comparable))
+    # A correlation over fewer than three pairs is not reported: it would be dominated
+    # by a single point and is not a defensible statistic at n = 2 biofilms.
     if len(comparable) >= 3:
         frame.attrs["pearson_r"] = float(pearsonr(comparable["expected_removal_pct"],
                                                   comparable["observed_removal_pct"]).statistic)
@@ -313,6 +338,8 @@ def report_validation(
     lines.append("-" * 74)
 
     observed = comparison.dropna(subset=["observed_removal_pct"])
+    # +/-5% is the neutral band used throughout the study: small negative values are
+    # within measurement noise and are not counted as net release.
     removed = observed[observed["observed_removal_pct"] > 5]
     released = observed[observed["observed_removal_pct"] < -5]
     bdl_full = observed[observed["observed_removal_pct"] >= 99.9]

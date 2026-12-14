@@ -1,3 +1,9 @@
+"""K-nearest-neighbours classification demo on the Iris dataset.
+
+Splits the flowers into train/test sets, fits k=3 neighbours and prints
+the test accuracy.
+"""
+
 from sklearn.datasets import load_iris
 from sklearn.model_selection import train_test_split
 from sklearn.neighbors import KNeighborsClassifier

@@ -1,3 +1,11 @@
+# ============================================================
+# Lab 3 - Questions 19-24: acquiring one dataset in four formats (R)
+#
+# Reads the same student records from csv, tsv, fixed-width txt and xlsx,
+# compares row counts, column names and mean Marks, and shows what an
+# incorrect separator or sheet selection does to the imported frame.
+# ============================================================
+
 # 19.	Identify the delimiter/structure of each file: csv = comma, tsv = tab,
 # 	txt = fixed width (columns occupy character positions 1-12, 13-28, 29-36, 37-42),
 # 	xlsx = workbook whose records live in the "Data" sheet only.

@@ -1,3 +1,17 @@
+"""Body keypoint estimation for garment placement.
+
+:class:`PoseEstimator` produces a :class:`PoseResult` holding the 17 COCO body
+keypoints in pixel coordinates. Those few points are what the whole placement
+stage hangs on: shoulders and hips give the reference frame (width, axis,
+torso length), knees/ankles give the length of a lower-body garment, and the
+keypoint scores decide whether an anchor can be trusted at all.
+
+Ultralytics YOLO-pose is the preferred backend, with a torchvision Keypoint
+R-CNN fallback. Inference is optionally cropped to the person box so the model
+sees the body at full resolution, and the results are optionally smoothed over
+time to stop the garment from jittering frame to frame.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -28,8 +42,10 @@ COCO_KEYPOINTS = [
     "right_ankle",
 ]
 
+# Name -> index into the 17-keypoint COCO array.
 KP = {name: i for i, name in enumerate(COCO_KEYPOINTS)}
 
+# Bones drawn by `draw`, purely for the debug overlay.
 SKELETON = [
     ("left_shoulder", "right_shoulder"),
     ("left_shoulder", "left_hip"),
@@ -50,25 +66,36 @@ SKELETON = [
 
 @dataclass
 class PoseResult:
+    """17 COCO keypoints (pixels), their confidence scores and the person box."""
+
     keypoints: np.ndarray = field(default_factory=lambda: np.zeros((17, 2), np.float32))
     scores: np.ndarray = field(default_factory=lambda: np.zeros((17,), np.float32))
     box: np.ndarray = field(default_factory=lambda: np.zeros((4,), np.float32))
 
     def get(self, name: str) -> tuple[np.ndarray, float]:
+        """Return the (x, y) point and its score for the named keypoint."""
         i = KP[name]
         return self.keypoints[i], float(self.scores[i])
 
     def visible(self, name: str, threshold: float = 0.3) -> bool:
+        """True when the named keypoint scores at least ``threshold``."""
         _, score = self.get(name)
         return score >= threshold
 
     def point(self, name: str) -> np.ndarray | None:
+        """Return the named keypoint, or None when it is not trustworthy.
+
+        The 0.3 cutoff is the single definition of "visible" used throughout the
+        placement code, so a missing ankle silently falls back to an estimate
+        instead of pulling the garment to a hallucinated position.
+        """
         pt, score = self.get(name)
         if score < 0.3:
             return None
         return pt
 
     def midpoint(self, a: str, b: str) -> np.ndarray | None:
+        """Midpoint of two keypoints, tolerating one of them being missing."""
         pa = self.point(a)
         pb = self.point(b)
         if pa is None and pb is None:
@@ -81,6 +108,7 @@ class PoseResult:
 
     @property
     def found(self) -> bool:
+        """True when at least one keypoint is above the visibility cutoff."""
         return float(self.scores.max()) >= 0.3
 
 
@@ -88,6 +116,7 @@ class PoseEstimator:
     """COCO-17 body keypoints, Ultralytics YOLO-pose preferred."""
 
     def __init__(self, config: ModelConfig | None = None) -> None:
+        """Resolve the device and load a pose backend."""
         self.config = config or ModelConfig()
         self.registry = ModelRegistry()
         self.device = self.config.resolve_device()
@@ -99,6 +128,7 @@ class PoseEstimator:
         self._load()
 
     def _load(self) -> None:
+        """Try Ultralytics first, then fall back to torchvision."""
         weights = self.registry.resolve_pose(self.config.pose_weights)
         if weights is None and self.config.prefer_ultralytics and has_module("ultralytics"):
             weights = self.registry.fetch_pose("yolo11n-pose.pt")
@@ -115,6 +145,7 @@ class PoseEstimator:
         self._load_torchvision()
 
     def _load_torchvision(self) -> None:
+        """Load Keypoint R-CNN as the fallback pose backend."""
         try:
             import torch
             import torchvision
@@ -151,6 +182,8 @@ class PoseEstimator:
             and np.asarray(person_box).size == 4
             and self.backend_name.startswith("ultralytics")
         ):
+            # Pad the person box outwards (roi_pad) so the crop keeps the whole
+            # silhouette, then clamp it to the frame.
             h, w = frame_bgr.shape[:2]
             bx0, by0, bx1, by1 = (float(v) for v in person_box)
             pad_x = (bx1 - bx0) * roi_pad
@@ -159,6 +192,7 @@ class PoseEstimator:
             cy0 = int(max(0, np.floor(by0 - pad_y)))
             cx1 = int(min(w, np.ceil(bx1 + pad_x)))
             cy1 = int(min(h, np.ceil(by1 + pad_y)))
+            # Skip degenerate crops: below ~48 px the model has nothing to work with.
             if (cx1 - cx0) >= 48 and (cy1 - cy0) >= 48:
                 crop_box = (cx0, cy0, cx1, cy1)
 
@@ -166,10 +200,13 @@ class PoseEstimator:
             x0, y0, x1, y1 = crop_box
             result = self._infer_ultralytics(frame_bgr[y0:y1, x0:x1], imgsz)
             if result.found:
+                # Keypoints and box come back in crop coordinates; shift them
+                # by the crop origin (both x and y for the box) into frame space.
                 offset = np.array([x0, y0], np.float32)
                 result.keypoints = result.keypoints + offset
                 result.box = result.box + np.array([x0, y0, x0, y0], np.float32)
                 return result
+            # Nothing found in the crop - retry on the full frame before giving up.
             return self._infer_ultralytics(frame_bgr, imgsz)
 
         if self.backend_name.startswith("ultralytics"):
@@ -177,6 +214,7 @@ class PoseEstimator:
         return self._infer_torchvision(frame_bgr, person_box)
 
     def _infer_ultralytics(self, frame_bgr: np.ndarray, imgsz: int | None) -> PoseResult:
+        """Run YOLO-pose for a single (highest-scoring) person."""
         result = self._model.predict(
             frame_bgr,
             imgsz=imgsz or self.config.pose_imgsz,
@@ -193,6 +231,7 @@ class PoseEstimator:
         xy = result.keypoints.xy.cpu().numpy()
         conf = result.keypoints.conf
         if conf is None:
+            # Some exported models omit per-keypoint confidence; assume certain.
             scores = np.ones(xy[0].shape[0], np.float32)
         else:
             scores = conf.cpu().numpy()[0]
@@ -204,6 +243,7 @@ class PoseEstimator:
         return PoseResult(keypoints=xy[0].astype(np.float32), scores=scores.astype(np.float32), box=box)
 
     def _infer_torchvision(self, frame_bgr: np.ndarray, person_box: np.ndarray | None) -> PoseResult:
+        """Run Keypoint R-CNN and pick the person that matches ``person_box``."""
         torch = self._torch
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         tensor = torch.from_numpy(rgb).permute(2, 0, 1).float().div(255.0).to(self.device)
@@ -216,12 +256,16 @@ class PoseEstimator:
 
         idx = int(np.argmax(scores))
         if person_box is not None and person_box.size == 4:
+            # Prefer geometric agreement with the segmentation box over raw score,
+            # so pose and mask describe the same person.
             idx = int(self._match_by_iou(outputs["boxes"].cpu().numpy(), person_box))
 
         kp = outputs["keypoints"][idx].cpu().numpy()
         kp_scores = outputs["keypoints_scores"][idx].cpu().numpy()
         box = outputs["boxes"][idx].cpu().numpy().astype(np.float32)
 
+        # Keypoint R-CNN scores are roughly in [-30, 30]; map them onto [0, 1] so
+        # they mean the same thing as the YOLO confidences above.
         vis = (kp_scores + 30.0) / 60.0
         vis = np.clip(vis, 0.0, 1.0).astype(np.float32)
 
@@ -229,6 +273,7 @@ class PoseEstimator:
 
     @staticmethod
     def _match_by_iou(boxes: np.ndarray, target: np.ndarray) -> int:
+        """Index of the box in ``boxes`` with the highest IoU against ``target``."""
         x1 = np.maximum(boxes[:, 0], target[0])
         y1 = np.maximum(boxes[:, 1], target[1])
         x2 = np.minimum(boxes[:, 2], target[2])
@@ -240,6 +285,14 @@ class PoseEstimator:
         return int(np.argmax(inter / union))
 
     def smooth(self, result: PoseResult, alpha: float = 0.55) -> PoseResult:
+        """Exponential moving average of the keypoints to reduce jitter.
+
+        Only keypoints visible in *both* the previous and the current frame are
+        blended (``alpha`` weights the previous frame, so a larger alpha means a
+        calmer but lazier garment). Newly visible keypoints are taken as-is and
+        keypoints that just dropped out keep their last known position, which is
+        what stops the garment snapping when an arm briefly leaves the frame.
+        """
         if not result.found:
             self._smooth = None
             self._smooth_scores = None
@@ -259,16 +312,20 @@ class PoseEstimator:
         blended[~valid] = self._smooth[~valid]
 
         self._smooth = blended
+        # Carry a decayed confidence for lost keypoints (0.5) so they still count
+        # as "known" next frame and can be re-blended when they reappear.
         self._smooth_scores = np.maximum(result.scores, prev_valid.astype(np.float32) * 0.5)
 
         return PoseResult(keypoints=blended, scores=result.scores.copy(), box=result.box)
 
     def reset(self) -> None:
+        """Drop the smoothing history (call when the source or scene changes)."""
         self._smooth = None
         self._smooth_scores = None
 
     @staticmethod
     def draw(frame_bgr: np.ndarray, result: PoseResult, threshold: float = 0.3) -> np.ndarray:
+        """Return a copy of ``frame_bgr`` with the skeleton drawn on it (debug aid)."""
         canvas = frame_bgr.copy()
         for a, b in SKELETON:
             pa, sa = result.get(a)
@@ -278,6 +335,7 @@ class PoseEstimator:
         for i, name in enumerate(COCO_KEYPOINTS):
             if result.scores[i] >= threshold:
                 pt = tuple(result.keypoints[i].astype(int))
+                # Highlight the anchors the garment placement cares about.
                 color = (0, 0, 255) if "shoulder" in name or "hip" in name else (0, 255, 0)
                 cv2.circle(canvas, pt, 4, color, -1, cv2.LINE_AA)
         return canvas

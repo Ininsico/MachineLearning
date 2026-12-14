@@ -1,3 +1,9 @@
+"""Lab 1: weighted final score and letter grade.
+
+Combines assignment (15%), midterm (25%) and final exam (60%) marks and
+maps the result to a letter grade with a small if/elif ladder.
+"""
+
 assignment = 80
 midterm = 70
 final_exam = 75

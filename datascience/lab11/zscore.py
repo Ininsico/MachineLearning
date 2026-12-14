@@ -1,3 +1,11 @@
+"""Lab 11 homework: correlation matrix between city sales series.
+
+Same code as correlation.py: Pearson correlation computed from scratch
+with the sample (n-1) convention, plus a correlation-vs-Euclidean
+contrast. The module name suggests z-score standardisation, but no
+z-score is computed here.
+"""
+
 # ============================================================
 # HOMEWORK 2: Correlation between store sales
 # ============================================================
@@ -13,6 +21,7 @@ sales = {
 
 # ---------- CORRELATION FROM SCRATCH (n-1) ----------
 def correlation(x, y):
+    """Pearson correlation coefficient using the sample (n-1) convention."""
     n = len(x)
     mx, my = sum(x) / n, sum(y) / n
     cov = sum((a - mx) * (b - my) for a, b in zip(x, y)) / (n - 1)
@@ -22,6 +31,7 @@ def correlation(x, y):
 
 # ---------- EUCLIDEAN (reused from HW1) ----------
 def euclid(x, y):
+    """Euclidean distance between two equally long vectors."""
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(x, y)))
 
 # ---------- PRINT CORRELATION MATRIX ----------
@@ -32,6 +42,8 @@ for a in cities:
                                for b in cities))
 
 # ---------- CONTRAST: CORRELATION vs EUCLIDEAN ----------
+# Correlation ignores scale and offset while Euclidean does not: two cities
+# can correlate perfectly yet sit far apart in absolute sales.
 print("Euclidean(Lahore, Karachi) =",
       round(euclid(sales["Lahore"], sales["Karachi"]), 3),
       " Euclidean(Lahore, Peshawar) =",

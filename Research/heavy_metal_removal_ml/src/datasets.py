@@ -49,6 +49,14 @@ from .logging_utils import get_logger
 
 @dataclass
 class TrackADataset:
+    """Genus-level classification table plus the bookkeeping the ablations need.
+
+    ``feature_groups`` maps a group name (``abundance``, ``phylum``, ``prevalence``)
+    to the columns it contributed, which is what makes the lineage-memorisation
+    ablation possible without re-deriving the feature layout. ``dropped`` records
+    genera removed by the presence filter so the loss is auditable.
+    """
+
     X: pd.DataFrame
     y: pd.Series
     groups: pd.Series
@@ -58,6 +66,7 @@ class TrackADataset:
 
     @property
     def n_features(self) -> int:
+        """Number of model input columns (abundance + any optional feature groups)."""
         return int(self.X.shape[1])
 
 
@@ -101,10 +110,14 @@ def build_track_a(feature_space: CompositionalFeatureSpace, labels: pd.DataFrame
 
     for genus in abundance_matrix.index:
         present = int((feature_space.counts.loc[genus] > 0).sum())
+        # Genera seen in too few samples carry an abundance profile dominated by
+        # zeros; keeping them would add noise rows and unstable class examples.
         if present < int(acfg.min_samples_present):
             dropped.append(genus)
             continue
         info = annotated.get(genus)
+        # No curated entry means label 0 ("no documentation located"), which is not
+        # the same claim as "does not remove metals" - see the module docstring.
         label = int(info["label"]) if info is not None else 0
         rows.append(abundance_matrix.loc[genus])
         kept_genera.append(genus)
@@ -122,6 +135,9 @@ def build_track_a(feature_space: CompositionalFeatureSpace, labels: pd.DataFrame
 
     if bool(acfg.include_phylum_features):
         phyla = sorted({phylum_map.get(g, "unclassified_phylum") for g in kept_genera})
+        # One-hot over the phyla actually present, columns named "phylum_<name>" so the
+        # feature-group ablation can select them by name later. These columns are the
+        # ones that let the model memorise lineage instead of composition.
         phylum_features = pd.DataFrame(
             0.0, index=kept_genera, columns=[f"phylum_{p}" for p in phyla], dtype=float
         )
@@ -177,6 +193,8 @@ def build_track_c(feature_space: CompositionalFeatureSpace, efficiencies: pd.Dat
     feature_sets: Dict[str, List[str]] = {}
 
     for metal, group in subset.groupby("metal"):
+        # Several strains of one genus may report different efficiencies for the same
+        # metal; the mean is used so each genus contributes a single training row.
         series = group.groupby("genus")["efficiency_pct"].mean()
         series = series[series.index.isin(abundances.index)]
         if len(series) < int(cfg.dataset.track_c.min_genera):
@@ -223,6 +241,8 @@ def community_metal_activity_index(
 
     annotated = relative[genera]
     weights = np.array([float(label_map[g]) for g in genera])
+    # Weighted mass of documented genera, then renormalised by the annotated share of
+    # the community so that unclassified/unknown reads do not dilute the index.
     raw = annotated.to_numpy() @ weights
     total_annotated = annotated.sum(axis=1).to_numpy()
     normalised = np.divide(raw, total_annotated, out=np.zeros_like(raw), where=total_annotated > 0)

@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Case Study 4: ATM simulation
+#
+# A repeat loop offers check balance, deposit, withdraw and exit, starting
+# from a balance of Rs. 50000. Empty input selects exit.
+# ============================================================
+
 balance <- 50000
 
 repeat {

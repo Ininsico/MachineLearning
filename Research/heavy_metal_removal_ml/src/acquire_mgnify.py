@@ -86,6 +86,13 @@ def parse_silva_lineage(taxonomy: str) -> dict:
 
 @dataclass(frozen=True)
 class AnalysisRecord:
+    """One amplicon analysis resolved to the sample it belongs to.
+
+    MGnify exposes analyses, not samples, as the unit that carries taxonomy; the
+    sample accession is what downstream code uses as the column identifier, so it
+    is denormalised into this record at listing time.
+    """
+
     analysis_accession: str
     sample_accession: str
     study_accession: str
@@ -101,6 +108,14 @@ class MgnifyRestClient:
 
     def __init__(self, base_url: str, timeout: float = 90.0, retries: int = 3,
                  backoff: float = 2.0, sleep_between: float = 0.15) -> None:
+        """Build the HTTP session with transport-level retries and a rate limit.
+
+        Retries are handled by urllib3 rather than by hand: 429 and the 5xx family
+        are retried with exponential backoff and ``Retry-After`` is honoured. Only
+        GET is retried, because every call here is read-only and replaying a write
+        would be unsafe if one is ever added. ``sleep_between`` is a deliberate
+        courtesy pause so a full harvest does not trip the API's rate limiter.
+        """
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.sleep_between = sleep_between
@@ -120,6 +135,12 @@ class MgnifyRestClient:
         self.request_count = 0
 
     def get_json(self, path: str, **params) -> dict:
+        """GET one endpoint and return the decoded JSON body.
+
+        A 404 and a non-JSON content type both yield an empty dict rather than
+        raising: the API has no endpoint for some accessions, and a missing
+        sub-resource should degrade to "nothing found", not abort the harvest.
+        """
         url = path if path.startswith("http") else f"{self.base_url}/{path.lstrip('/')}"
         response = self.session.get(url, params=params, timeout=self.timeout)
         self.request_count += 1
@@ -133,12 +154,19 @@ class MgnifyRestClient:
         return response.json()
 
     def paginate(self, path: str, page_size: int = 100, max_pages: int = 500) -> Iterable[dict]:
+        """Yield every record of a paginated collection, following ``meta.pagination``.
+
+        Stops on an empty page, when the API reports no ``next`` link, or at
+        ``max_pages`` (a hard ceiling so a malformed paginator cannot loop forever).
+        """
         page = 1
         while page <= max_pages:
             payload = self.get_json(path, page=page, page_size=page_size)
             data = payload.get("data") or []
             if not data:
                 return
+            # The DRF-style API returns a list, but single-object payloads occur on
+            # detail endpoints; both shapes are normalised to an iterable here.
             data = data if isinstance(data, list) else [data]
             yield from data
             pagination = (payload.get("meta") or {}).get("pagination") or {}
@@ -148,6 +176,13 @@ class MgnifyRestClient:
 
 
 def discover_studies(client: MgnifyRestClient, biome_lineages: Sequence[str], max_studies: int) -> List[str]:
+    """Collect study accessions for the configured biome lineages, up to a cap.
+
+    Query-string biome filters are ignored by this API (see the module docstring),
+    so the ``/biomes/{lineage}/studies`` relationship endpoint is used instead.
+    Lineages are scanned in order and duplicates are dropped, which matters because
+    a study can be reachable through more than one child lineage.
+    """
     logger = get_logger()
     seen: List[str] = []
     for lineage in biome_lineages:
@@ -180,6 +215,11 @@ def discover_studies(client: MgnifyRestClient, biome_lineages: Sequence[str], ma
 
 def list_amplicon_analyses(client: MgnifyRestClient, study_accession: str,
                            experiment_type: str = "amplicon") -> List[AnalysisRecord]:
+    """List the analyses of one study that are amplicon runs with a linked sample.
+
+    Analyses without a ``sample`` relationship are skipped: without one there is no
+    column identifier, so such an analysis could not be placed in the count table.
+    """
     records: List[AnalysisRecord] = []
     for item in client.paginate(f"/studies/{study_accession}/analyses", page_size=100, max_pages=50):
         attrs = item.get("attributes") or {}
@@ -313,6 +353,13 @@ def _genus_counts_for_analysis(client: MgnifyRestClient, analysis_accession: str
 
 
 def clean_genera(frame: pd.DataFrame) -> pd.DataFrame:
+    """Drop placeholder/unassigned genera and zero counts, and normalise dtypes.
+
+    SILVA lineages emit literals such as "unclassified" or "uncultured" in the
+    genus slot; treating those as taxa would create a handful of fake features that
+    dominate the count table. Missing phylum labels are mapped to an explicit
+    placeholder so the value is never empty downstream.
+    """
     frame = frame.copy()
     frame["genus"] = frame["genus"].astype(str).str.strip()
     frame["phylum"] = frame["phylum"].astype(str).str.strip()
@@ -359,6 +406,9 @@ def acquire_mgnify(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.DataFr
     per_sample: Dict[str, AnalysisRecord] = {}
     for record in records:
         current = per_sample.get(record.sample_accession)
+        # The comparison is lexicographic on the pipeline-version string, which is
+        # sufficient to prefer a newer re-analysis (e.g. "5.0" over "4.1") and keeps
+        # exactly one column per biological sample.
         if current is None or record.pipeline_version > current.pipeline_version:
             per_sample[record.sample_accession] = record
     selected = list(per_sample.values())[: int(mcfg.max_analyses)]
@@ -430,6 +480,14 @@ def acquire_mgnify(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.DataFr
 
 def load_or_acquire_mgnify(cfg, paths: Dict[str, Path], force: bool = False
                            ) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Return the cached MGnify genus table, or harvest and cache it.
+
+    The cache is what makes repeat runs cheap and offline-capable: the count matrix,
+    sample metadata and acquisition-info JSON are written together, and the
+    SHA-256 prefix of the counts file is recorded so a cached run can be identified
+    unambiguously in later provenance. ``force`` re-downloads even when the cache is
+    complete.
+    """
     logger = get_logger()
     counts_path = paths["raw"] / "mgnify_genus_counts.csv.gz"
     meta_path = paths["raw"] / "mgnify_sample_metadata.csv"

@@ -9,6 +9,8 @@ import matplotlib
 import numpy as np
 import pandas as pd
 
+# Headless backend: figures are only ever written to disk, never shown, and the
+# pipeline is expected to run on servers without a display.
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from sklearn.inspection import permutation_importance  # noqa: E402
@@ -40,6 +42,14 @@ except ImportError:
 
 
 def classification_metrics(y_true, y_pred, y_score: Optional[np.ndarray] = None) -> Dict[str, float]:
+    """Threshold-based and ranking metrics for the binary Track A task.
+
+    ``precision``/``recall``/``f1`` use ``zero_division=0`` so a fold that predicts
+    no positive at all scores 0 rather than raising. ``roc_auc`` and
+    ``average_precision`` are rank-based and therefore independent of the decision
+    threshold; they are returned as NaN when only one class is present, since a
+    single-class vector has no defined discrimination.
+    """
     metrics = {
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "precision": float(precision_score(y_true, y_pred, zero_division=0)),
@@ -57,6 +67,12 @@ def classification_metrics(y_true, y_pred, y_score: Optional[np.ndarray] = None)
 
 
 def regression_metrics(y_true, y_pred) -> Dict[str, float]:
+    """R2, RMSE, MAE and Spearman rho for the Track C regression task.
+
+    ``r2`` needs more than one observation and Spearman needs more than two plus
+    non-constant vectors; otherwise the metric is NaN rather than an exception,
+    because Track C routinely runs on a handful of genera.
+    """
     y_true = np.asarray(y_true, dtype=float)
     y_pred = np.asarray(y_pred, dtype=float)
     metrics = {
@@ -72,6 +88,12 @@ def regression_metrics(y_true, y_pred) -> Dict[str, float]:
 
 
 def _save(fig, path: Path, dpi: int = 200) -> Path:
+    """Write a figure to disk, creating parent directories, and close it.
+
+    Closing is essential: the pipeline renders several figures per run and pyplot
+    keeps every unclosed figure alive, which leaks memory and can exhaust the
+    open-file limit on batch runs.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()
     fig.savefig(path, dpi=dpi, bbox_inches="tight")
@@ -81,6 +103,12 @@ def _save(fig, path: Path, dpi: int = 200) -> Path:
 
 
 def plot_learning_curve(history: pd.DataFrame, path: Path, title: str, dpi: int = 200) -> Path:
+    """Dual-axis plot of training loss and held-out validation score per epoch.
+
+    The two quantities live on different scales, so the validation score gets its
+    own right-hand axis; when no validation history exists (early stopping off)
+    only the loss curve is drawn.
+    """
     fig, ax1 = plt.subplots(figsize=(7.5, 4.5))
     ax1.plot(history["epoch"], history["training_loss"], color="#1f77b4", lw=2, label="Training loss")
     ax1.set_xlabel("Epoch")
@@ -105,6 +133,11 @@ def plot_learning_curve(history: pd.DataFrame, path: Path, title: str, dpi: int 
 
 def plot_confusion_matrix(cm: np.ndarray, labels: Sequence[str], path: Path,
                           title: str, dpi: int = 200) -> Path:
+    """Heatmap of a 2x2 confusion matrix, with a plain-matplotlib fallback.
+
+    seaborn is optional in this project, so the annotation grid is reproduced by
+    hand when it is unavailable; both branches use the same axes labels.
+    """
     fig, ax = plt.subplots(figsize=(5.2, 4.4))
     if _HAS_SEABORN:
         sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", cbar=False,
@@ -124,6 +157,7 @@ def plot_confusion_matrix(cm: np.ndarray, labels: Sequence[str], path: Path,
 
 
 def plot_roc_curve(y_true, y_score, auc_value: float, path: Path, title: str, dpi: int = 200) -> Path:
+    """ROC curve with the diagonal chance line for reference."""
     fpr, tpr, _ = roc_curve(y_true, y_score)
     fig, ax = plt.subplots(figsize=(5.2, 4.8))
     ax.plot(fpr, tpr, color="#1f77b4", lw=2, label=f"Model (AUC = {auc_value:.3f})")
@@ -138,6 +172,12 @@ def plot_roc_curve(y_true, y_score, auc_value: float, path: Path, title: str, dp
 
 def plot_precision_recall_curve(y_true, y_score, ap_value: float, path: Path,
                                 title: str, dpi: int = 200) -> Path:
+    """Precision-recall curve against the no-skill positive-rate baseline.
+
+    On imbalanced data a model that always predicts positive reaches the prevalence
+    line, so the gap above it - summarised by average precision - is the meaningful
+    comparison, not raw accuracy.
+    """
     from sklearn.metrics import precision_recall_curve
 
     precision, recall, _ = precision_recall_curve(y_true, y_score)
@@ -157,6 +197,12 @@ def plot_precision_recall_curve(y_true, y_score, ap_value: float, path: Path,
 def plot_ranked_importance(frame: pd.DataFrame, value_column: str, path: Path,
                            title: str, top_n: int = 25, dpi: int = 200,
                            error_column: Optional[str] = None) -> Path:
+    """Horizontal bar chart of the top-N features by an importance column.
+
+    The frame is reversed after truncation so the most important feature ends up at
+    the top of the chart, and ``error_column`` optionally draws per-feature spreads
+    (used for the permutation-importance standard deviation).
+    """
     subset = frame.head(top_n).iloc[::-1]
     fig, ax = plt.subplots(figsize=(7.5, max(3.0, 0.28 * len(subset) + 1.2)))
     errors = subset[error_column].to_numpy() if error_column and error_column in subset else None
@@ -211,6 +257,8 @@ def shap_importance_table(pipeline, X: pd.DataFrame, cfg, seed: int) -> Optional
     scfg = cfg.evaluation.shap
     rng = np.random.default_rng(seed)
     values = X.to_numpy()
+    # Permutation SHAP is expensive; a seeded subsample keeps the run bounded while
+    # remaining reproducible.
     if values.shape[0] > int(scfg.max_samples):
         index = rng.choice(values.shape[0], size=int(scfg.max_samples), replace=False)
         values = values[index]
@@ -268,6 +316,12 @@ def summarise_confusion(cm: np.ndarray) -> Dict[str, float]:
 
 
 def confusion_matrix_frame(y_true, y_pred, labels: Sequence[str] = ("0", "1")) -> pd.DataFrame:
+    """2x2 confusion matrix as a labelled DataFrame, with rows fixed to [0, 1].
+
+    The explicit ``labels=[0, 1]`` keeps the matrix 2x2 even when a split happens
+    to contain only one class, which would otherwise collapse the shape and break
+    the downstream ravel in ``summarise_confusion``.
+    """
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     return pd.DataFrame(cm, index=[f"true_{l}" for l in labels], columns=[f"pred_{l}" for l in labels])
 

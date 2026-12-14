@@ -1,3 +1,9 @@
+"""Training and inference utilities for the binary anomaly classifier.
+
+Implements class-balanced training (``pos_weight``), gradient clipping,
+ReduceLROnPlateau scheduling and early stopping on validation F1, plus batched
+``predict`` / ``predict_proba`` helpers used at evaluation time.
+"""
 import os
 import copy
 import logging
@@ -11,6 +17,16 @@ from tqdm import tqdm
 logger = logging.getLogger(__name__)
 
 class EarlyStopping:
+    """Stop training once a validation metric stops improving.
+
+    Keeps a deep copy of the best weights seen so far so ``restore`` can roll
+    the model back to its best epoch.
+
+    Args:
+        patience: Number of consecutive non-improving epochs tolerated.
+        delta: Minimum improvement required to reset the patience counter.
+    """
+
     def __init__(self, patience: int = 5, delta: float = 1e-4):
         self.patience  = patience
         self.delta     = delta
@@ -19,6 +35,7 @@ class EarlyStopping:
         self.best_state = None
 
     def __call__(self, val_metric, model):
+        """Record one epoch's validation metric; return True when training should stop."""
         if val_metric > self.best_val + self.delta:
             self.best_val   = val_metric
             self.counter    = 0
@@ -28,17 +45,39 @@ class EarlyStopping:
         return self.counter >= self.patience
 
     def restore(self, model):
+        """Load the best-seen weights back into ``model`` (no-op if none recorded)."""
         if self.best_state:
             model.load_state_dict(self.best_state)
 
 def train_classifier(config, model, X_train, y_train, X_val, y_val,
                      synth_X: np.ndarray, device: torch.device) -> dict:
+    """Train the anomaly classifier, optionally augmented with GAN samples.
 
+    Args:
+        config: Configuration module with the ``CLF_*`` hyperparameters.
+        model: Classifier module; trained in place and left at its best weights.
+        X_train: Scaled training features, shape ``(n_train, n_features)``.
+        y_train: Binary training labels of shape ``(n_train,)``.
+        X_val: Scaled validation features.
+        y_val: Binary validation labels.
+        synth_X: Synthetic anomaly features to append to the training set;
+            pass an empty ``(0, n_features)`` array to disable augmentation.
+        device: Torch device used for training.
+
+    Returns:
+        History dict with per-epoch ``train_*`` / ``val_*`` loss, accuracy and F1
+        lists (one entry per epoch actually run).
+
+    Side effects:
+        Saves ``classifier.pt`` under ``config.MODELS_DIR``.
+    """
     synth_y = np.ones(len(synth_X), dtype=np.int64)
     X_aug   = np.vstack([X_train, synth_X]).astype(np.float32)
     y_aug   = np.concatenate([y_train, synth_y]).astype(np.float32)
     logger.info(" Classifier Training | Augmented train size: %d", len(X_aug))
 
+    # Inverse-frequency class weighting: the positive (anomaly) class is rare, so
+    # its loss contribution is scaled by neg/pos to stop the model ignoring it.
     n_pos = y_aug.sum()
     n_neg = len(y_aug) - n_pos
     pos_weight = torch.tensor([n_neg / (n_pos + 1e-8)], device=device)
@@ -60,6 +99,8 @@ def train_classifier(config, model, X_train, y_train, X_val, y_val,
         lr=config.CLF_LR,
         weight_decay=config.CLF_WEIGHT_DECAY,
     )
+    # mode="max" because validation F1 is maximised; the LR halves after 3 stalled
+    # epochs and early stopping waits for 7.
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode="max", factor=0.5, patience=3
     )
@@ -136,7 +177,17 @@ def train_classifier(config, model, X_train, y_train, X_val, y_val,
     return history
 
 def predict(model, X: np.ndarray, device: torch.device, batch_size: int = 512) -> np.ndarray:
+    """Return hard 0/1 predictions for ``X`` using a 0.5 probability threshold.
 
+    Args:
+        model: Trained classifier; switched to eval mode (mutating its mode).
+        X: Features to score, shape ``(n_samples, n_features)``.
+        device: Device the batches are moved to.
+        batch_size: Number of rows per forward pass.
+
+    Returns:
+        Integer label array of shape ``(n_samples,)``.
+    """
     model.eval()
     all_preds = []
     with torch.no_grad():
@@ -148,7 +199,17 @@ def predict(model, X: np.ndarray, device: torch.device, batch_size: int = 512) -
     return np.array(all_preds)
 
 def predict_proba(model, X: np.ndarray, device: torch.device, batch_size: int = 512) -> np.ndarray:
+    """Return anomaly probabilities (sigmoid outputs) for ``X``.
 
+    Args:
+        model: Trained classifier; switched to eval mode (mutating its mode).
+        X: Features to score, shape ``(n_samples, n_features)``.
+        device: Device the batches are moved to.
+        batch_size: Number of rows per forward pass.
+
+    Returns:
+        Float array of shape ``(n_samples,)`` with values in ``[0, 1]``.
+    """
     model.eval()
     all_probs = []
     with torch.no_grad():

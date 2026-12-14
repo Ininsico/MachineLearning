@@ -1,3 +1,11 @@
+"""Lab 11 Case Study 4: ranking job candidates against a job description.
+
+Combines per-attribute similarities (nominal, ordinal, numeric and
+asymmetric binary) with the weighted combination formula of Algorithm 2.1
+and ranks the candidates with equal weights and with education-heavy
+weights.
+"""
+
 # ============================================================
 # CASE STUDY 4: Matching job candidates (mixed attribute types)
 # ============================================================
@@ -42,6 +50,12 @@ def sims(a, b):
 
 # ---------- STEP 2: COMBINE (Algorithm 2.1) ----------
 def combined(a, b, w):
+    """Weighted similarity of two records over their attributes.
+
+    Implements the combination step of Algorithm 2.1: the numerator sums
+    w * delta * sim and the denominator sums w * delta, so attributes marked
+    as missing (delta = 0) drop out of both sums.
+    """
     p = sims(a, b)
     num = sum(wi * d * s for wi, (s, d) in zip(w, p))
     den = sum(wi * d       for wi, (s, d) in zip(w, p))
@@ -57,6 +71,7 @@ for k, c in cands.items():
                                   combined(job, c, equal),
                                   combined(job, c, weighted)))
 
+# Negate the score so that the best candidate comes first.
 r1 = sorted(cands, key=lambda k: -combined(job, cands[k], equal))
 r2 = sorted(cands, key=lambda k: -combined(job, cands[k], weighted))
 print("ranking (equal)   :", r1)

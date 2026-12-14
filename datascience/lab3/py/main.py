@@ -1,3 +1,9 @@
+"""Lab 3: quick profile of the student workbook.
+
+Reads Sheet1 of data/main.xlsx, prints head/info/shape and the mean of
+each marks column after dropping the identifier columns.
+"""
+
 from pathlib import Path
 
 import pandas as pd

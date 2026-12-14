@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Case Study 1: weighted grade calculator
+#
+# Combines assignment (15%), midterm (25%) and final exam (60%) marks
+# into a final score and maps it to a letter grade.
+# ============================================================
+
 assignment <- 80
 midterm <- 70
 final_exam <- 75

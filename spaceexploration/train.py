@@ -1,3 +1,9 @@
+"""Training entry point: fits the PyTorch MLP plus sklearn baselines and saves artifacts.
+
+Prints a ROC-AUC leaderboard, writes the best model (joblib for sklearn, ``.pt``
+for the MLP) into ``models/`` and stores the ROC curve, training history and the
+RandomForest feature importances next to it.
+"""
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +17,11 @@ from src.models import NEOMLP
 
 
 def run():
+    """Train the MLP and both sklearn baselines, evaluate them and save artifacts.
+
+    Thresholds are tuned on the validation split, the leaderboard is printed by
+    ROC-AUC, and the winning model is persisted to ``config.MODELS_DIR``.
+    """
     print(f"Device: {config.DEVICE}")
     print("Loading data...")
     df = data_module.load_raw()
@@ -37,6 +48,8 @@ def run():
     Xte = splits["X_test"].values
     yte = splits["y_test"]
 
+    # Inverse-frequency weight for the rare hazardous class (neg/pos), matching the
+    # pos_weight the MLP uses so the baselines compare under the same imbalance.
     weights = {0: 1.0, 1: (yte == 0).sum() / max((yte == 1).sum(), 1)}
 
     lr = LogisticRegression(max_iter=1000, class_weight=weights)
@@ -73,7 +86,8 @@ def run():
 
     eval_module.plot_roc(yte, probs, config.MODELS_DIR / "roc_curve.png")
 
-    # Save the best model (by ROC-AUC) for inference
+    # Save the best model (by ROC-AUC) for inference. predict.load_model expects
+    # best_model.joblib for sklearn models and best_model.pt for the MLP.
     import joblib
     best = max(results, key=lambda k: results[k]["roc_auc"])
     if best == "RandomForest":

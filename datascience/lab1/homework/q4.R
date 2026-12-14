@@ -1,3 +1,9 @@
+# ============================================================
+# Lab 1 - Homework Q4: multiplication table
+#
+# Prints the 1..10 multiplication table of a number read from the console.
+# ============================================================
+
 raw <- readline("Enter a number (default 7): ")
 number <- if (nchar(raw) == 0) 7 else as.numeric(raw)
 

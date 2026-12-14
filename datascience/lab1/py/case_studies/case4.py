@@ -1,3 +1,9 @@
+"""Lab 1 Case Study 4: ATM simulation.
+
+Menu-driven loop over check balance, deposit, withdraw and exit, starting
+from a balance of Rs. 50000.
+"""
+
 balance = 50000.00
 
 while True:

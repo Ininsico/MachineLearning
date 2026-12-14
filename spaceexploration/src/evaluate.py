@@ -1,3 +1,8 @@
+"""Metrics, threshold tuning and diagnostic plots for hazardous-NEO models.
+
+Figures are rendered with the non-interactive Agg backend so ROC curves and loss
+histories can be written to PNG from scripts or headless machines.
+"""
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -13,6 +18,18 @@ from sklearn.metrics import (
 
 
 def evaluate_model(y_true, y_prob, threshold=0.5, name="model"):
+    """Print the full metric set for one model and return the headline numbers.
+
+    Args:
+        y_true: Binary ground-truth labels.
+        y_prob: Predicted probability of the hazardous class.
+        threshold: Decision threshold applied to ``y_prob``.
+        name: Label used in the printed section header.
+
+    Returns:
+        Dict with ``accuracy``, ``precision``, ``recall``, ``f1`` and ``roc_auc``.
+        ROC-AUC is threshold independent and uses ``y_prob`` directly.
+    """
     y_pred = (y_prob >= threshold).astype(int)
     print(f"\n=== {name} ===")
     print(f"Accuracy : {accuracy_score(y_true, y_pred):.4f}")
@@ -34,6 +51,16 @@ def evaluate_model(y_true, y_prob, threshold=0.5, name="model"):
 
 
 def plot_roc(y_true, probs_by_name, out_path):
+    """Save an overlaid ROC curve for every model to ``out_path``.
+
+    Args:
+        y_true: Binary ground-truth labels.
+        probs_by_name: Mapping of model name to predicted hazardous probabilities.
+        out_path: Destination PNG path.
+
+    Side effects:
+        Writes the figure and closes it so repeated calls do not leak handles.
+    """
     plt.figure(figsize=(8, 6))
     for name, y_prob in probs_by_name.items():
         fpr, tpr, _ = roc_curve(y_true, y_prob)
@@ -50,6 +77,15 @@ def plot_roc(y_true, probs_by_name, out_path):
 
 
 def plot_training_history(history, out_path):
+    """Save the train/validation loss curves from a training history dict.
+
+    Args:
+        history: Dict with ``train_loss`` and ``val_loss`` lists (one per epoch).
+        out_path: Destination PNG path.
+
+    Side effects:
+        Writes the figure and closes it.
+    """
     plt.figure(figsize=(8, 5))
     plt.plot(history["train_loss"], label="train")
     plt.plot(history["val_loss"], label="val")

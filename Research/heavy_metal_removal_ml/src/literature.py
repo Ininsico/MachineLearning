@@ -30,6 +30,14 @@ REQUIRED_EFFICIENCY_COLUMNS = {"genus", "metal", "efficiency_pct"}
 
 
 def load_genus_labels(path: str | Path) -> pd.DataFrame:
+    """Load the curated genus label table and validate it before use.
+
+    Duplicate genera are rejected outright: a duplicated row would silently give one
+    genus two labels and make the supervised target ambiguous. Entries whose
+    ``needs_verification`` flag cannot be parsed default to True, so an unreadable
+    flag errs towards flagging the annotation rather than hiding it. The table hash
+    is logged so a run can be tied to an exact revision of the curation.
+    """
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"Curated genus label table not found: {path}")
@@ -84,10 +92,12 @@ def load_metal_efficiency(path: str | Path) -> pd.DataFrame:
 
 
 def label_lookup(labels: pd.DataFrame) -> Dict[str, int]:
+    """Genus -> curated binary label mapping."""
     return dict(zip(labels["genus"], labels["label"]))
 
 
 def phylum_lookup(labels: pd.DataFrame) -> Dict[str, str]:
+    """Genus -> curated phylum mapping (used when observed taxonomy is missing)."""
     return dict(zip(labels["genus"], labels["phylum"]))
 
 

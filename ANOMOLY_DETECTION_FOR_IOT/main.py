@@ -1,3 +1,10 @@
+"""End-to-end driver for the GAN + BERT hybrid IoT anomaly-detection pipeline.
+
+Runs, in order: preprocessing, a baseline classifier, GAN training on the
+anomaly class, a GAN-augmented classifier, test-set evaluation with plots, and
+BERT-based natural-language explanations. All plots, models, logs and the HTML
+report are written under the directories declared in ``config``.
+"""
 import os
 import logging
 import torch
@@ -33,12 +40,21 @@ logging.basicConfig(
 logger = logging.getLogger("MAIN")
 
 def main():
+    """Run the full train/evaluate/report pipeline on the configured dataset.
+
+    Trains a baseline classifier, then the GAN, then the GAN-augmented
+    classifier, evaluates it on the held-out test split, fine-tunes the BERT
+    explainer on a small subset and writes the plots plus the HTML/JSON reports.
+    Exceptions propagate to the ``__main__`` guard, which logs them.
+    """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info(" Starting GAN + BERT Hybrid Anomaly Detection")
     logger.info(" Device: %s", device)
 
     data = load_and_preprocess(config)
 
+    # Reference model trained on real data only: an empty (0, n_features) array is
+    # passed as synth_X so train_classifier performs no augmentation.
     logger.info(" Training Baseline Classifier...")
     baseline_model = build_classifier(config, data["n_features"], device)
 
@@ -86,6 +102,7 @@ def main():
 
     plot_per_class_heatmap(final_metrics, config.PLOTS_DIR)
 
+    # Strip the "base_" prefix so both models expose identical metric column names.
     comparison_results = {
         "Baseline (MLP)": {k.replace("base_", ""): v for k, v in baseline_metrics.items()},
         "GAN-Augmented Hybrid": final_metrics
@@ -96,6 +113,8 @@ def main():
     logger.info(" Initializing BERT Explainer...")
     explainer = BertAnomalyExplainer(config, device)
 
+    # BERT is fine-tuned on a small head slice of the training split to keep the
+    # extra transformer pass cheap; the validation slice is capped at 200 rows.
     fine_tune_size = 1000
     X_ft = data["X_train"][:fine_tune_size]
     y_ft = data["y_train"][:fine_tune_size]

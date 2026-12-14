@@ -43,10 +43,18 @@ PHYLUM_DISTRIBUTION = {
 
 
 def rscript_available(cfg) -> bool:
+    """Whether the configured ``Rscript`` binary can be found on PATH."""
     return shutil.which(str(cfg.acquisition.r_scripts.rscript_bin)) is not None
 
 
 def _run_r(script: Path, args: List[str], cwd: Path, timeout: int = 7200) -> int:
+    """Run an R script with ``Rscript`` and stream its stdout into the pipeline log.
+
+    The default timeout is two hours because the DADA2 path downloads raw reads and
+    fits error models. A non-zero exit is logged but not raised: the caller inspects
+    the return code together with the expected output file, so a partial run can
+    still be reported as a specific acquisition failure.
+    """
     logger = get_logger()
     command = ["Rscript", str(script), *args]
     logger.info("Invoking: %s", " ".join(command))
@@ -60,6 +68,12 @@ def _run_r(script: Path, args: List[str], cwd: Path, timeout: int = 7200) -> int
 
 
 def acquire_via_r_mgnify(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Run ``r/mgnify_retrieval.R`` (Bioconductor MGnifyR) and read its exports.
+
+    This is the specification-preferred path. Both a missing R installation and a
+    missing script return an empty table with a distinguishing status rather than
+    raising, so the caller can move on to the next acquisition strategy.
+    """
     logger = get_logger()
     project_root = Path(cfg["_project_root"])
     script = project_root / str(cfg.acquisition.r_scripts.mgnify)
@@ -91,6 +105,12 @@ def acquire_via_r_mgnify(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.
 
 
 def acquire_via_r_dada2(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Run ``r/dada2_sra_pipeline.R`` (SRA + cutadapt + DADA2 + SILVA) for configured runs.
+
+    Only used when the MGnify paths fail. The accession list is written to disk and
+    passed by path because the R script reads it line by line, and no sample
+    metadata is produced, so an explicitly empty metadata frame is returned.
+    """
     logger = get_logger()
     accessions = list(cfg.acquisition.sra.get("accessions") or [])
     if not accessions:
@@ -129,6 +149,11 @@ def acquire_via_r_dada2(cfg, paths: Dict[str, Path]) -> Tuple[pd.DataFrame, pd.D
 
 
 def metadata_empty() -> pd.DataFrame:
+    """Empty sample-metadata frame with the columns the pipeline expects.
+
+    Returned by strategies that cannot recover per-sample provenance, so downstream
+    code can test ``metadata.empty`` without special-casing a missing column set.
+    """
     return pd.DataFrame(columns=["sample_accession", "analysis_accession", "study_accession"])
 
 
@@ -173,18 +198,24 @@ def simulate_wastewater_communities(
     baseline = rng.lognormal(mean=-6.0, sigma=1.6, size=n_genera)
     for index, genus in enumerate(genera):
         if genus in curated_genera:
+            # A 2-6x abundance advantage gives the supervised task something to learn;
+            # it is an artefact of the surrogate generator, not a biological effect.
             baseline[index] *= rng.uniform(2.0, 6.0)
 
     alpha = np.clip(baseline / baseline.sum() * float(sim.dirichlet_alpha) + 1e-9, 1e-9, None)
     library_sizes = rng.integers(4_000, 60_000, size=n_samples)
     n_studies = max(4, n_samples // 24)
     study_of_sample = np.repeat(np.arange(n_studies), int(np.ceil(n_samples / n_studies)))[:n_samples]
+    # Study-level multiplicative batch effects, mirroring how real 16S pools from
+    # different labs differ systematically in composition.
     study_effect = rng.lognormal(mean=0.0, sigma=0.45, size=(n_studies, n_genera))
 
     proportions = np.zeros((n_genera, n_samples), dtype=float)
     for s in range(n_samples):
         mean = alpha * study_effect[study_of_sample[s]]
         mean = mean / mean.sum()
+        # Dirichlet draw via normalised Gamma variates with a fixed concentration of
+        # 50: overdispersed relative to the mean but not degenerate.
         gamma_draw = rng.gamma(shape=mean * 50.0, scale=1.0 / 50.0)
         proportions[:, s] = gamma_draw / gamma_draw.sum()
 
@@ -192,6 +223,8 @@ def simulate_wastewater_communities(
     for s in range(n_samples):
         counts[:, s] = rng.multinomial(int(library_sizes[s]), proportions[:, s])
 
+    # Dropout: real genus-level tables are dominated by zeros, so a fixed share of
+    # the simulated cells is zeroed after the multinomial draw.
     zeros = rng.random(counts.shape) < float(sim.sparsity)
     counts[zeros] = 0
 

@@ -1,3 +1,9 @@
+"""PyTorch training loop for the NEO classifier with class-imbalance handling.
+
+Because hazardous objects are the minority class, the BCE loss is weighted by
+``neg/pos``; the epoch with the lowest validation loss is restored and saved to
+``models/neo_mlp.pt`` before the trained model is returned.
+"""
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
@@ -8,6 +14,21 @@ from src.models import NEOMLP
 
 
 def train_torch_model(splits, device=config.DEVICE, verbose=True):
+    """Train the NEO MLP on the training split, keeping the best validation-loss weights.
+
+    Args:
+        splits: Dict from ``data.build_pipeline`` with ``X_train``/``y_train``
+            and ``X_val``/``y_val`` entries.
+        device: Torch device string or object (``"cuda"`` or ``"cpu"``).
+        verbose: Print one line per epoch when True.
+
+    Returns:
+        Tuple ``(model, history)``; ``history`` holds the per-epoch
+        ``train_loss`` and ``val_loss`` lists.
+
+    Side effects:
+        Saves the restored best state dict to ``config.MODELS_DIR / "neo_mlp.pt"``.
+    """
     X_train = torch.tensor(splits["X_train"].values, dtype=torch.float32)
     y_train = torch.tensor(splits["y_train"], dtype=torch.float32)
     X_val = torch.tensor(splits["X_val"].values, dtype=torch.float32)
@@ -69,6 +90,16 @@ def train_torch_model(splits, device=config.DEVICE, verbose=True):
 
 @torch.no_grad()
 def predict_torch(model, X, device=config.DEVICE):
+    """Score features with the trained MLP and return hazardous probabilities.
+
+    Args:
+        model: Trained ``NEOMLP``; switched to eval mode (batch-norm uses running stats).
+        X: DataFrame of features in the training column order.
+        device: Device the batches are moved to.
+
+    Returns:
+        Float array of shape ``(n_samples,)`` with sigmoid probabilities.
+    """
     model.eval()
     Xt = torch.tensor(X.values, dtype=torch.float32).to(device)
     logits = model(Xt)

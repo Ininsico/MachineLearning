@@ -67,6 +67,12 @@ def multiplicative_replacement(compositions: pd.DataFrame, delta_scale: float = 
 
 
 def additive_pseudocount(compositions: pd.DataFrame, pseudocount: float = 1e-6) -> pd.DataFrame:
+    """Replace every zero with a fixed pseudocount, then re-close each row to 1.
+
+    Simpler than multiplicative replacement but slightly biased: the substitution
+    is not compensated on the non-zero entries, so the composition is only
+    restored to closure by the final division.
+    """
     frame = compositions.astype(float).copy()
     frame[frame <= 0] = pseudocount
     return frame.divide(frame.sum(axis=1), axis=0)
@@ -74,6 +80,12 @@ def additive_pseudocount(compositions: pd.DataFrame, pseudocount: float = 1e-6) 
 
 def zero_replacement(compositions: pd.DataFrame, method: str = "multiplicative_replacement",
                      pseudocount: float = 1e-6) -> pd.DataFrame:
+    """Dispatch to the configured zero-handling strategy.
+
+    CLR is undefined on zeros, so this must run between closure and ``clr_transform``.
+    Unknown method names raise rather than silently defaulting, because the choice
+    materially changes the transformed values.
+    """
     method = (method or "").strip().lower()
     if method in {"multiplicative_replacement", "multiplicative", "mrr"}:
         return multiplicative_replacement(compositions)
@@ -189,10 +201,12 @@ class CompositionalFeatureSpace:
 
     @property
     def genera(self) -> List[str]:
+        """Genus names in feature order (the CLR column order)."""
         return list(self.clr.columns)
 
     @property
     def samples(self) -> List[str]:
+        """Sample identifiers in row order (the CLR index)."""
         return list(self.clr.index)
 
 
@@ -290,6 +304,12 @@ def build_selector(cfg, task: str, n_features: int) -> Optional[object]:
 
 
 def make_scaler(cfg, enabled: Optional[bool] = None) -> Optional[StandardScaler]:
+    """Return the standardiser, or ``None`` when ``preprocessing.standardize`` is off.
+
+    ``enabled`` overrides the configuration. The scaler is always placed inside the
+    sklearn ``Pipeline`` so it is fitted on training folds only - fitting it on the
+    full table before splitting would leak test statistics into training.
+    """
     use = bool(cfg.preprocessing.standardize) if enabled is None else enabled
     return StandardScaler(with_mean=True, with_std=True) if use else None
 

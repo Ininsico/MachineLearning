@@ -36,10 +36,17 @@ CLASSES = [
     "neck",
 ]
 
+# Where the fine-tuned checkpoint is copied so the registry picks it up on the
+# next start (see models/registry.py: SEG_CANDIDATES).
 TARGET_WEIGHTS = MODELS_DIR / "clothseg.pt"
 
 
 def check_environment() -> bool:
+    """Verify torch and ultralytics are importable and report the GPU.
+
+    Prints a hint about batch size and image size when the card has less than
+    6 GB of VRAM, which is the usual reason the default settings OOM.
+    """
     try:
         import torch
     except ImportError:
@@ -64,6 +71,12 @@ def check_environment() -> bool:
 
 
 def find_base_weights(explicit: str | None) -> str:
+    """Return the checkpoint to start from.
+
+    ``explicit`` wins; otherwise the first YOLO-seg checkpoint already present in
+    ``models/``; otherwise the name ``yolo11n-seg.pt``, which Ultralytics will
+    download itself.
+    """
     if explicit:
         return explicit
     for candidate in ("yolo11n-seg.pt", "yolov8n-seg.pt", "yolo11s-seg.pt"):
@@ -74,6 +87,12 @@ def find_base_weights(explicit: str | None) -> str:
 
 
 def run_training(args: argparse.Namespace) -> int:
+    """Run the fine-tune and install the best checkpoint as models/clothseg.pt.
+
+    Returns 0 on success, 1 when the environment or the output weights are
+    missing, 2 for a missing/invalid ``--data`` path. A failed post-training
+    validation is reported but does not fail the run.
+    """
     if not check_environment():
         return 1
 
@@ -103,6 +122,7 @@ def run_training(args: argparse.Namespace) -> int:
         batch=args.batch,
         name=args.name,
         project=str(ROOT / "runs" / "segment"),
+        # Stop early once a quarter of the epochs passed without improvement.
         patience=max(10, args.epochs // 4),
         cache=False,
         workers=args.workers,
@@ -110,7 +130,11 @@ def run_training(args: argparse.Namespace) -> int:
         pretrained=True,
         optimizer="auto",
         cos_lr=True,
+        # Turn mosaic off for the final 10% of training: the model has to settle
+        # on real, un-augmented garment layouts before it finishes.
         close_mosaic=max(5, args.epochs // 10),
+        # Mild geometric augmentation (garments are photographed upright) with
+        # colour augmentation doing more of the generalisation work.
         degrees=8.0,
         translate=0.08,
         scale=0.35,
@@ -129,6 +153,8 @@ def run_training(args: argparse.Namespace) -> int:
         print(f"\ntraining finished but best.pt not found at {best}", file=sys.stderr)
         return 1
 
+    # Copying to models/clothseg.pt is the whole "deployment": the registry
+    # prefers that name over the stock YOLO checkpoints on the next start.
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copy2(best, TARGET_WEIGHTS)
     print(f"\ncopied best weights -> {TARGET_WEIGHTS}")
@@ -145,6 +171,7 @@ def run_training(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser, including the low-VRAM guidance in --help."""
     parser = argparse.ArgumentParser(
         description="Fine-tune YOLO segmentation on clothing classes",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -169,6 +196,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse ``argv`` and run the training; returns the exit code."""
     return run_training(build_parser().parse_args(argv))
 
 

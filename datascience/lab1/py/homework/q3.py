@@ -1,3 +1,5 @@
+"""Lab 1 homework Q3: leap-year check for a list of years."""
+
 years = [2020, 2021, 2024, 2100, 2000]
 
 for year in years:

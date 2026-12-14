@@ -1,3 +1,9 @@
+"""Lab 3: comparing JSON and CSV sources of the same student data.
+
+Loads data/student_marks.json and data/students.csv and compares their
+mean Marks values.
+"""
+
 from pathlib import Path
 import pandas as pd
 

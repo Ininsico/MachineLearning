@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Homework Q7: Fibonacci series
+#
+# Generates the first n Fibonacci numbers iteratively by rolling two
+# variables forward.
+# ============================================================
+
 raw <- readline("How many terms? (default 10): ")
 n <- if (nchar(raw) == 0) 10 else as.integer(raw)
 

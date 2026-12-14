@@ -1,3 +1,11 @@
+"""Linear regression baseline on the California housing dataset.
+
+Loads scikit-learn's built-in housing data (the file keeps its historical
+'boston' name although the California variant is used), splits it into
+train/test, fits a LinearRegression model and reports RMSE and R2 on the
+test split.
+"""
+
 from sklearn.datasets import fetch_california_housing
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LinearRegression

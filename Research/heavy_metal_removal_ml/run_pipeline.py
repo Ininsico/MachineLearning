@@ -39,6 +39,7 @@ STRATEGIES = ["mgnify_r", "mgnify_rest", "sra_dada2", "simulate"]
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser for the pipeline entry point."""
     parser = argparse.ArgumentParser(
         description="Train and externally validate an MLP predicting heavy-metal removal "
                     "from wastewater biofilm community composition.",
@@ -63,9 +64,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    """Parse arguments, apply CLI overrides on top of the YAML config, and run.
+
+    Overrides mutate the loaded configuration rather than living in a separate
+    layer, so the config fingerprint recorded in the run metadata reflects what was
+    actually executed. Returns 0 on success and 1 on any pipeline exception, which
+    makes the process usable from a shell script or CI job.
+    """
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
 
+    # CLI flags win over config.yaml; the fingerprint is computed later, from the
+    # already-overridden object, so the recorded hash matches the executed run.
     if args.seed is not None:
         cfg.project.seed = int(args.seed)
     if args.samples is not None:

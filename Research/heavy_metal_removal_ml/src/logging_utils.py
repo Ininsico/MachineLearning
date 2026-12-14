@@ -21,6 +21,12 @@ _RESET = "\033[0m"
 
 
 class _ColourFormatter(logging.Formatter):
+    """Formatter that wraps each record in an ANSI colour keyed by level.
+
+    Colour is opt-out via ``use_colour`` so a log captured to a file or a CI console
+    stays free of escape sequences.
+    """
+
     def __init__(self, use_colour: bool) -> None:
         super().__init__("%(asctime)s | %(levelname)-7s | %(message)s", datefmt="%H:%M:%S")
         self.use_colour = use_colour
@@ -35,6 +41,13 @@ class _ColourFormatter(logging.Formatter):
 
 
 def setup_logging(log_file: str | Path | None = None, verbose: bool = False) -> logging.Logger:
+    """Configure the shared ``hmr`` logger with a console handler and an optional file.
+
+    Handlers are cleared first so repeated calls (as the tests do) do not duplicate
+    output. The file handler always records at DEBUG so a run leaves a complete
+    trace even when the console was left at INFO; the file is truncated per run
+    because each run overwrites ``pipeline.log``.
+    """
     logger = logging.getLogger(LOGGER_NAME)
     logger.setLevel(logging.DEBUG if verbose else logging.INFO)
     logger.handlers.clear()
@@ -58,10 +71,16 @@ def setup_logging(log_file: str | Path | None = None, verbose: bool = False) -> 
 
 
 def get_logger() -> logging.Logger:
+    """Return the shared pipeline logger without reconfiguring it.
+
+    Used by library modules so they can log before ``setup_logging`` has been called
+    (messages are then simply buffered by level on the unconfigured logger).
+    """
     return logging.getLogger(LOGGER_NAME)
 
 
 def banner(title: str, logger: logging.Logger | None = None) -> None:
+    """Emit a full-width, upper-cased stage banner."""
     logger = logger or get_logger()
     logger.info("")
     logger.info("=" * _WIDTH)
@@ -70,12 +89,14 @@ def banner(title: str, logger: logging.Logger | None = None) -> None:
 
 
 def section(title: str, logger: logging.Logger | None = None) -> None:
+    """Emit an indented sub-section rule within a stage."""
     logger = logger or get_logger()
     logger.info("")
     logger.info(f"--- {title} " + "-" * max(0, _WIDTH - len(title) - 5))
 
 
 def kv_table(rows: Iterable[tuple[str, object]], indent: int = 2, logger: logging.Logger | None = None) -> None:
+    """Log ``key : value`` lines with the keys aligned to a common width."""
     logger = logger or get_logger()
     rows = [(str(k), str(v)) for k, v in rows]
     if not rows:

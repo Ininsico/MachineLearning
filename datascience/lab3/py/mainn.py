@@ -1,3 +1,5 @@
+"""Lab 3: reading a plain comma-separated text file with pandas."""
+
 from pathlib import Path
 
 import pandas as pd

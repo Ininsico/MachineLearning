@@ -1,9 +1,17 @@
+"""Lab 3: converting the multi-sheet Excel workbook into clean files.
+
+Reads every sheet of data/main.xlsx (one sheet has no header row), drops
+all-empty columns and normalises the column names, writes each sheet to
+its own TSV file and rewrites the workbook as results/main_clean.xlsx.
+"""
+
 from pathlib import Path
 
 import pandas as pd
 
 lab = Path(__file__).resolve().parents[1]
 file_path = lab / "data" / "main.xlsx"
+# Sheets of the source workbook that have no header row.
 headerless = {"Sheet3"}
 
 data = {}

@@ -27,10 +27,18 @@ METAL_COLUMNS = ["sample_id", "metal", "before_mg_L", "after_mg_L", "before_bdl"
 
 
 def _as_bool(series: pd.Series) -> pd.Series:
+    """Parse the several spellings of a boolean flag used in the hand-maintained CSV."""
     return series.astype(str).str.strip().str.upper().isin({"TRUE", "T", "1", "YES"})
 
 
 def load_metal_concentrations(path: str | Path) -> pd.DataFrame:
+    """Load the measured before/after metal concentrations for the SM and OS biofilms.
+
+    Validates the required columns explicitly so a malformed table fails at load
+    time with a readable message instead of deep inside the removal arithmetic.
+    Below-detection flags are coerced to real booleans because the CSV stores them
+    as text.
+    """
     frame = pd.read_csv(path)
     missing = set(METAL_COLUMNS) - set(frame.columns)
     if missing:
@@ -43,6 +51,12 @@ def load_metal_concentrations(path: str | Path) -> pd.DataFrame:
 
 
 def load_communities(path: str | Path) -> pd.DataFrame:
+    """Load the species-level composition table for the in-house biofilms.
+
+    Percentages must lie in [0, 100]; a composition that does not sum to roughly
+    100% is only warned about, because the curated table is rounded and a hard
+    failure there would block an otherwise usable sample.
+    """
     frame = pd.read_csv(path)
     required = {"sample_id", "genus", "rel_abundance_pct"}
     missing = required - set(frame.columns)
@@ -89,6 +103,13 @@ def removal_efficiency(
 
 
 def compute_observed_removal(concentrations: pd.DataFrame, cfg) -> pd.DataFrame:
+    """Apply ``removal_efficiency`` row by row and classify each metal outcome.
+
+    The detection-limit conventions come from ``validation.*`` in the configuration
+    so the reported efficiencies can be reproduced from the config alone. Outcomes
+    use a +/-5% neutral band: small negative values are measurement noise rather
+    than genuine release.
+    """
     vals = cfg.validation
     frame = concentrations.copy()
     frame["removal_pct"] = [
@@ -112,6 +133,8 @@ def compute_observed_removal(concentrations: pd.DataFrame, cfg) -> pd.DataFrame:
 def genus_relative_abundance(communities: pd.DataFrame) -> pd.DataFrame:
     """Collapse species-level in-house compositions to genus-level percentages."""
     frame = communities.copy()
+    # Rows such as "unclassified", "unspecified" or "other" are not taxa and are
+    # excluded before collapsing, since they cannot be matched to a curated genus.
     frame["is_unclassified"] = frame["genus"].str.contains("unclassified|unspecified|other", case=False, regex=True)
     assigned = frame[~frame["is_unclassified"]]
     collapsed = (
@@ -122,6 +145,11 @@ def genus_relative_abundance(communities: pd.DataFrame) -> pd.DataFrame:
 
 
 def describe_inhouse(concentrations: pd.DataFrame, communities: pd.DataFrame) -> None:
+    """Log a compact human-readable summary of the validation samples and measurements.
+
+    Diagnostics only: nothing is returned, and the numbers are logged so a reader of
+    the run log can sanity-check the inputs without opening the CSVs.
+    """
     logger = get_logger()
     logger.info("In-house validation samples:")
     for sample_id, group in communities.groupby("sample_id"):

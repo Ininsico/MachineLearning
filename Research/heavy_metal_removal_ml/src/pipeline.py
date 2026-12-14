@@ -71,6 +71,16 @@ from sklearn.pipeline import Pipeline
 
 @dataclass
 class PipelineState:
+    """Mutable scratch space shared between the six pipeline stages.
+
+    Stages communicate through this object instead of return values so that an
+    interrupted run still leaves the objects produced by earlier stages
+    inspectable, and so that ``stage_save`` can serialise the whole run from a
+    single place. Attributes are attached dynamically by the stages
+    (``feature_space``, ``track_a``, ``final_model``, ...), hence only the
+    always-present members are declared here.
+    """
+
     cfg: object
     paths: Dict[str, Path]
     acquisition: dict = field(default_factory=dict)
@@ -79,8 +89,22 @@ class PipelineState:
 
 
 class HeavyMetalPipeline:
+    """Six-stage orchestration: acquire, build datasets, train, evaluate, validate, save.
+
+    Each ``stage_*`` method writes its artifacts as soon as they are produced and
+    records derived objects on ``self.state``, so a failure late in the run does
+    not discard the tables and figures from earlier stages.
+    """
+
     def __init__(self, cfg, force_acquisition: bool = False, skip_grid: bool = False,
                  strategy: Optional[str] = None, verbose: bool = False) -> None:
+        """Configure logging, directories, global seed and provenance fingerprint.
+
+        ``force_acquisition`` bypasses the on-disk public-data cache, ``skip_grid``
+        replaces the hyper-parameter search with the configured defaults, and
+        ``strategy`` pins acquisition to one entry of ``strategy_order`` (used for
+        offline smoke runs via ``--strategy simulate``).
+        """
         self.cfg = cfg
         self.force_acquisition = force_acquisition
         self.skip_grid = skip_grid
@@ -95,6 +119,12 @@ class HeavyMetalPipeline:
         self.state.confusion_summary = {}
 
     def _describe_device(self) -> str:
+        """Human-readable description of the compute device, for the run metadata.
+
+        Recorded before training so that saved artifacts state which backend and
+        device produced them. Any torch probing error is swallowed because this
+        string is provenance only and must never abort a run.
+        """
         backend = resolve_backend(self.cfg)
         if backend != "torch":
             return "cpu (scikit-learn MLPClassifier)"
@@ -108,6 +138,7 @@ class HeavyMetalPipeline:
 
     # ------------------------------------------------------------------ utils
     def save_table(self, frame: pd.DataFrame, name: str, index: bool = True) -> Path:
+        """Write a CSV into ``results/tables`` and register it in ``state.artifacts``."""
         path = self.paths["tables"] / name
         frame.to_csv(path, index=index)
         self.state.artifacts[name] = path
@@ -115,6 +146,7 @@ class HeavyMetalPipeline:
         return path
 
     def save_json(self, payload: dict, name: str) -> Path:
+        """Write a JSON payload into ``results/tables`` (``default=str`` for numpy/pandas)."""
         path = self.paths["tables"] / name
         path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
         self.state.artifacts[name] = path
@@ -123,8 +155,17 @@ class HeavyMetalPipeline:
 
     # ------------------------------------------------------------ stage 1
     def stage_acquisition(self, labels: pd.DataFrame, phylum_map: Dict[str, str]) -> None:
+        """Walk the configured acquisition strategies until one yields enough samples.
+
+        A strategy is accepted when it returns at least
+        ``acquisition.mgnify.min_samples`` samples. Real-data strategies stop the
+        walk on first success; the simulated surrogate is only accepted after every
+        real strategy has failed, and is loudly labelled as simulated in the
+        provenance so no downstream table can be mistaken for observations.
+        """
         banner("Stage 1 / 6 - Public wastewater 16S data acquisition", self.log)
         acfg = self.cfg.acquisition
+        # A forced strategy replaces the whole configured order with a single entry.
         order = [self.forced_strategy] if self.forced_strategy else list(acfg.strategy_order)
         min_samples = int(acfg.mgnify.min_samples)
 
@@ -169,6 +210,7 @@ class HeavyMetalPipeline:
             self.log.info("Strategy %s -> status=%s, samples=%d, accepted=%s (%.1fs)",
                           strategy, info.get("status"), n_samples, accepted, elapsed)
 
+            # Accept the first real strategy that clears the minimum sample count.
             if accepted and strategy != "simulate":
                 break
             if strategy == "simulate" and accepted:
@@ -199,6 +241,8 @@ class HeavyMetalPipeline:
             self.log.info("DATA PROVENANCE: %s", info.get("source", "unknown"))
 
         phylum_map = counts.attrs.get("phylum_map", phylum_map) or phylum_map
+        # The count table carries the observed lineage when the acquisition path
+        # recovered taxonomy; it overrides the curated map built from the label file.
         self.state.feature_space = build_feature_space(
             counts, self.cfg, phylum_map=phylum_map, simulated=simulated, provenance=info
         )
@@ -210,6 +254,13 @@ class HeavyMetalPipeline:
     # ------------------------------------------------------------ stage 2
     def stage_datasets(self, labels: pd.DataFrame, efficiencies: pd.DataFrame,
                        communities: pd.DataFrame) -> None:
+        """Build the three dataset tracks from the feature space.
+
+        Track A is the supervised classification table (one row per genus), Track B
+        is the abundance-weighted community index for public and in-house samples,
+        and Track C is the per-metal regression table, which is allowed to come back
+        empty when the mined literature is too sparse to support it.
+        """
         banner("Stage 2 / 6 - Dataset construction", self.log)
         space = self.state.feature_space
 
@@ -289,11 +340,21 @@ class HeavyMetalPipeline:
 
     # ------------------------------------------------------------ stage 3
     def stage_training(self) -> None:
+        """Split Track A, assess trainability, fit baselines and the tuned MLP.
+
+        The held-out split is created once here and reused by the evaluation and
+        save stages, so no later stage can re-split the data. When the minority
+        class is too small for stratified cross-validation the method records
+        ``trainable = False`` and fits a single model on everything, purely so the
+        external validation stage still has an estimator to call.
+        """
         banner("Stage 3 / 6 - Model training and hyper-parameter tuning", self.log)
         track_a = self.state.track_a
         X, y = track_a.X, track_a.y
 
         section("Train/test split (80/20, stratified)", self.log)
+        # Split once, before any fitting: scaling and feature selection live inside
+        # the Pipeline so they are re-fit per fold and cannot see the test rows.
         X_train, X_test, y_train, y_test = stratified_holdout_split(X, y, self.cfg, "classification")
         self.log.info("  train: %d genera (%d positive)", len(y_train), int(y_train.sum()))
         self.log.info("  test : %d genera (%d positive)", len(y_test), int(y_test.sum()))
@@ -415,6 +476,8 @@ class HeavyMetalPipeline:
                       reference["accuracy"])
 
         oof_scores = out_of_fold_scores(model, X_train, y_train, self.cfg)
+        # Threshold selection uses out-of-fold training probabilities only, never the
+        # test split, and the resulting value is applied unchanged to the test set.
         threshold, oof_best_f1 = tune_threshold(y_train, oof_scores, "f1")
         self.log.info(
             "  decision threshold tuned on out-of-fold training scores: %.4f (out-of-fold F1 %.4f)",
@@ -452,6 +515,8 @@ class HeavyMetalPipeline:
         configurations = {
             "full_model": list(track_a.X.columns),
             "abundance_only": abundance_only,
+            # "phylum_only" is the leakage control: it measures how much of the
+            # signal is simply lineage membership rather than composition.
             "phylum_only": phylum_only or None,
             "prevalence_only": prevalence_only or None,
             "abundance_plus_prevalence": abundance_only + prevalence_only,
@@ -487,6 +552,14 @@ class HeavyMetalPipeline:
 
     # ------------------------------------------------------------ stage 4
     def stage_evaluation(self) -> None:
+        """Produce the learning curve, held-out diagnostics and feature attributions.
+
+        Everything plotted here is computed from the already-fitted final model and
+        the frozen test split. When the dataset was not trainable the method exits
+        early after recording the learning curve, because a confusion matrix or an
+        importance ranking built on a handful of positive examples would be
+        meaningless.
+        """
         banner("Stage 4 / 6 - Evaluation artefacts and feature attribution", self.log)
         track_a = self.state.track_a
         X_train, X_test, y_train, y_test = self.state.split
@@ -575,6 +648,14 @@ class HeavyMetalPipeline:
     # ------------------------------------------------------------ stage 5
     def stage_external_validation(self, observed: pd.DataFrame, communities: pd.DataFrame,
                                   efficiencies: pd.DataFrame, labels: pd.DataFrame) -> None:
+        """Score the in-house SM/OS biofilms and compare against measured removal.
+
+        Three quantities are reported side by side: the classifier-derived
+        abundance-weighted activity score, the literature-weighted per-metal
+        expectation, and the observed removal efficiency. The classifier score is an
+        aggregation designed in this study, not a native model output, and is
+        accompanied by a shuffled-label null so the reader can judge its value.
+        """
         banner("Stage 5 / 6 - External validation on in-house biofilms (SM, OS)", self.log)
         track_a = self.state.track_a
         X_train = self.state.split[0]
@@ -620,6 +701,12 @@ class HeavyMetalPipeline:
 
     # ------------------------------------------------------------ stage 6
     def stage_save(self, labels: pd.DataFrame, observed: pd.DataFrame) -> None:
+        """Persist the fitted model, scaler, feature inventory and run metadata.
+
+        ``run_metadata.json`` is the provenance record for a result table: it pins
+        the config fingerprint, library versions, backend/device, data provenance
+        and the full set of metrics in one file.
+        """
         banner("Stage 6 / 6 - Saving artifacts", self.log)
         models_dir = self.paths["models"]
 
@@ -689,6 +776,12 @@ class HeavyMetalPipeline:
 
     # ---------------------------------------------------------------- driver
     def run(self) -> dict:
+        """Execute all six stages in order and return the run metadata dictionary.
+
+        Literature and in-house resources are loaded first because every stage
+        depends on the curated labels; acquisition failures therefore surface only
+        after the local inputs have been validated.
+        """
         started = time.perf_counter()
         paths = self.paths
         banner(f"{self.cfg.project.name} - reproducible ML pipeline", self.log)

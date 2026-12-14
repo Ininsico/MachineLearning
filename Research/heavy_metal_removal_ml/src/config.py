@@ -36,6 +36,7 @@ class DotDict(dict):
 
 
 def _to_dotdict(obj: Any) -> Any:
+    """Recursively convert nested mappings (and mappings inside lists) to DotDict."""
     if isinstance(obj, DotDict):
         return obj
     if isinstance(obj, dict):
@@ -46,6 +47,14 @@ def _to_dotdict(obj: Any) -> Any:
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> DotDict:
+    """Load ``config.yaml`` into a DotDict with attribute-style access.
+
+    Relative paths are resolved against the project root rather than the current
+    working directory, so the pipeline behaves identically however it is invoked.
+    Two underscore-prefixed bookkeeping keys are injected: ``_config_path`` (for
+    logging) and ``_project_root`` (used by every path resolver). Both are stripped
+    before the configuration is fingerprinted.
+    """
     cfg_path = Path(path) if path else DEFAULT_CONFIG
     if not cfg_path.is_absolute():
         cfg_path = PROJECT_ROOT / cfg_path
@@ -64,6 +73,13 @@ def resolve_path(cfg: DotDict, *parts: str) -> Path:
 
 
 def ensure_dirs(cfg: DotDict) -> Dict[str, Path]:
+    """Create the project data/results tree and return every directory by key.
+
+    Stages address outputs through this mapping (``paths["figures"]``,
+    ``paths["tables"]``, ...) instead of rebuilding path strings, which keeps the
+    on-disk layout in one place. Directories are created eagerly so a later stage
+    never fails on a missing parent.
+    """
     root = Path(cfg["_project_root"])
     paths = {
         "project": root,
@@ -102,6 +118,11 @@ def config_fingerprint(cfg: DotDict) -> str:
 
 
 def file_sha256(path: str | os.PathLike[str]) -> str:
+    """Full SHA-256 hex digest of a file, read in 1 MiB chunks.
+
+    Used to pin the curated literature tables and cached acquisition outputs in
+    provenance metadata; streaming keeps memory flat for large count archives.
+    """
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):

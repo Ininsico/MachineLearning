@@ -1,3 +1,11 @@
+"""Student performance pipeline entry point.
+
+Wires the data processor, the Ridge-regression predictor and the console
+reporter together: clean the raw dataset, aggregate it per semester, train
+on the internal data and evaluate on an external (unseen) test file when
+one is available.
+"""
+
 import os
 os.environ["LOKY_MAX_CPU_COUNT"] = "1" # Silence joblib warning
 
@@ -7,6 +15,13 @@ from src.reporter import Reporter
 from src.config import DATASET_PATH, TEST_DATASET_PATH
 
 def run_pipeline():
+    """Run the full training and evaluation pipeline.
+
+    Cleans the main dataset, aggregates it per semester, builds the
+    next-semester samples, trains the predictor and prints the internal train
+    metrics. If the external test file exists it is processed the same way and
+    evaluated as unseen data.
+    """
     processor = DataProcessor()
     predictor = PerformancePredictor()
     

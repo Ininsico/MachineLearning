@@ -1,3 +1,9 @@
+"""Lab 3: acquiring the near-Earth-object dataset.
+
+Reads spaceexploration/data/neo.csv with pandas and prints the first and
+last rows, the column names and the shape of the frame.
+"""
+
 from pathlib import Path
 
 import pandas as pd

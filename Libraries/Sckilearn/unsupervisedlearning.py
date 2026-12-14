@@ -1,3 +1,10 @@
+"""Unsupervised learning demo: K-Means clustering on the Iris dataset.
+
+Fits K-Means with three clusters on the four flower measurements and
+plots the result using the first two features as axes (colours are the
+assigned clusters).
+"""
+
 # 1. Load the Iris dataset (they didn’t even show this!)
 from sklearn.datasets import load_iris
 iris = load_iris()

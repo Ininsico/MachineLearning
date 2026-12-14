@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Homework Q6: prime check
+#
+# Tests primality by trial division, stopping once i*i exceeds n, which
+# keeps the loop O(sqrt(n)).
+# ============================================================
+
 raw <- readline("Enter a number (default 29): ")
 n <- if (nchar(raw) == 0) 29 else as.integer(raw)
 

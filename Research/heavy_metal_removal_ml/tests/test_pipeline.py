@@ -37,6 +37,11 @@ PROJECT_ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
 
 @pytest.fixture()
 def cfg():
+    """Real configuration with the acquisition size shrunk and selection disabled.
+
+    Trimming the simulated sample/genera counts keeps the suite fast, and switching
+    feature selection off keeps the leakage assertions below meaningful.
+    """
     config = load_config(PROJECT_ROOT / "config.yaml")
     config.acquisition.simulate.n_samples = 40
     config.acquisition.simulate.n_genera = 60
@@ -47,11 +52,13 @@ def cfg():
 
 @pytest.fixture()
 def labels():
+    """Curated genus label table as shipped in ``data/literature``."""
     return load_genus_labels(PROJECT_ROOT / "data" / "literature" / "genus_labels.csv")
 
 
 @pytest.fixture()
 def efficiencies():
+    """Curated quantitative per-metal removal efficiencies."""
     return load_metal_efficiency(PROJECT_ROOT / "data" / "literature" / "genus_metal_efficiency.csv")
 
 
@@ -363,6 +370,8 @@ def test_config_mutation_persists(cfg):
 
 
 # --------------------------------------------------------- torch backend
+# Skip the whole block rather than fail when PyTorch is absent: the sklearn backend
+# is the default and must remain testable on a CPU-only machine.
 torch = pytest.importorskip("torch", reason="PyTorch not installed")
 
 from src.torch_backend import TorchMLPClassifier  # noqa: E402

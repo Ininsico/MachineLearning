@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Homework Q8: PIN-protected ATM
+#
+# Allows three PIN attempts before locking the account, then runs a
+# repeat-loop menu for balance, deposit, withdrawal and exit.
+# ============================================================
+
 PIN <- 1234
 MAX_ATTEMPTS <- 3
 balance <- 50000

@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Homework Q5: factorial
+#
+# Computes n! iteratively with a for loop and reports that the factorial
+# is undefined for negative input.
+# ============================================================
+
 raw <- readline("Enter a number (default 5): ")
 n <- if (nchar(raw) == 0) 5 else as.integer(raw)
 

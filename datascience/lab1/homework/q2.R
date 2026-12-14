@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Homework Q2: largest of three numbers
+#
+# Reads three numbers with readline (defaults 12, 45, 33) and prints the
+# largest one using an if/else chain.
+# ============================================================
+
 raw <- readline("Enter the first number (default 12): ")
 a <- if (nchar(raw) == 0) 12 else as.numeric(raw)
 

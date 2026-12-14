@@ -1,3 +1,11 @@
+# ============================================================
+# Lab 1 - Homework Q1: Celsius / Fahrenheit converter
+#
+# Prompts for a conversion direction and a temperature, then prints the
+# converted value. Empty input falls back to the default shown in each
+# prompt.
+# ============================================================
+
 cat("1. Celsius to Fahrenheit\n")
 cat("2. Fahrenheit to Celsius\n")
 

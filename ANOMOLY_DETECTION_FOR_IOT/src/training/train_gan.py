@@ -1,3 +1,10 @@
+"""Adversarial training loop for the anomaly-sample GAN.
+
+Only anomaly-class rows are used as "real" data. Each batch updates the
+discriminator on real+fake pairs and then the generator on the non-saturating
+real-label loss. Finished models are saved and a pool of synthetic anomaly
+vectors is returned for classifier augmentation.
+"""
 import os
 import logging
 import numpy as np
@@ -9,12 +16,30 @@ from tqdm import tqdm
 logger = logging.getLogger(__name__)
 
 def train_gan(config, G, D, X_train: np.ndarray, y_train: np.ndarray, device: torch.device) -> dict:
+    """Train the GAN on anomaly-class rows and sample synthetic anomalies.
 
+    Args:
+        config: Configuration module with the ``GAN_*`` hyperparameters.
+        G: Generator module; trained in place.
+        D: Discriminator module; trained in place.
+        X_train: Scaled training features, shape ``(n_samples, n_features)``.
+        y_train: Binary labels; only rows equal to 1 are used as real data.
+        device: Torch device used for training.
+
+    Returns:
+        Dict with the trained ``G``/``D``, per-epoch ``g_losses``/``d_losses``
+        and ``synth_X`` of shape ``(GAN_SYNTHETIC_SAMPLES, n_features)``.
+
+    Side effects:
+        Saves ``generator.pt`` and ``discriminator.pt`` under ``config.MODELS_DIR``.
+    """
     X_anomaly = X_train[y_train == 1]
     logger.info(" GAN Training | Anomaly samples: %d | Epochs: %d",
                 len(X_anomaly), config.GAN_EPOCHS)
 
     tensor_X = torch.tensor(X_anomaly, dtype=torch.float32)
+    # drop_last=True keeps every batch full: BatchNorm1d in G cannot train on a
+    # trailing batch of size 1.
     loader   = DataLoader(
         TensorDataset(tensor_X),
         batch_size=config.GAN_BATCH_SIZE,
@@ -26,6 +51,7 @@ def train_gan(config, G, D, X_train: np.ndarray, y_train: np.ndarray, device: to
     opt_D = torch.optim.Adam(D.parameters(), lr=config.GAN_LR_D, betas=config.GAN_BETAS)
     criterion = nn.BCELoss()
 
+    # Cosine decay to zero over the whole run, one schedule per player.
     sched_G = torch.optim.lr_scheduler.CosineAnnealingLR(opt_G, T_max=config.GAN_EPOCHS)
     sched_D = torch.optim.lr_scheduler.CosineAnnealingLR(opt_D, T_max=config.GAN_EPOCHS)
 
@@ -44,6 +70,8 @@ def train_gan(config, G, D, X_train: np.ndarray, y_train: np.ndarray, device: to
             real_labels = torch.ones(bsz, 1, device=device)
             fake_labels = torch.zeros(bsz, 1, device=device)
 
+            # --- Discriminator step: real batch labelled 1, generated batch labelled 0.
+            # .detach() stops gradients from reaching G during this update.
             opt_D.zero_grad()
             z    = torch.randn(bsz, config.LATENT_DIM, device=device)
             fake = G(z).detach()
@@ -54,6 +82,8 @@ def train_gan(config, G, D, X_train: np.ndarray, y_train: np.ndarray, device: to
             loss_D.backward()
             opt_D.step()
 
+            # --- Generator step: non-saturating loss, i.e. push D(fake) towards the
+            # real label so the generator is rewarded for fooling the discriminator.
             opt_G.zero_grad()
             z    = torch.randn(bsz, config.LATENT_DIM, device=device)
             fake = G(z)
@@ -73,6 +103,8 @@ def train_gan(config, G, D, X_train: np.ndarray, y_train: np.ndarray, device: to
             logger.info("  [Epoch %3d/%d]  G_loss=%.4f  D_loss=%.4f",
                         epoch, config.GAN_EPOCHS, g_losses[-1], d_losses[-1])
 
+    # Eval mode makes BatchNorm use its running statistics, so sampling is both
+    # deterministic per z and independent of the batch composition.
     G.eval()
     with torch.no_grad():
         z_synth  = torch.randn(config.GAN_SYNTHETIC_SAMPLES, config.LATENT_DIM, device=device)

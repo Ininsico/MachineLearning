@@ -1,3 +1,9 @@
+"""Shared configuration for the student performance project.
+
+Holds the dataset locations plus the random seed and the model/cluster
+hyper-parameters used by the pipeline modules.
+"""
+
 import os
 
 # File paths

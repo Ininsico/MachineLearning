@@ -42,6 +42,13 @@ except ImportError:  # pragma: no cover
 
 
 def resolve_device(preference: str = "auto") -> str:
+    """Resolve a device preference into an actually usable ``"cuda"`` or ``"cpu"``.
+
+    ``auto`` takes CUDA when it is available, an explicit ``cuda`` on a machine
+    without it warns and degrades to CPU, and any other value yields CPU. Returning
+    a string keeps the estimator's parameters plain-data so sklearn cloning and repr
+    stay intact.
+    """
     preference = (preference or "auto").strip().lower()
     if not TORCH_AVAILABLE:
         return "cpu"
@@ -55,6 +62,7 @@ def resolve_device(preference: str = "auto") -> str:
 
 
 def describe_device(device: str) -> str:
+    """Readable device label including GPU name and SM count, for the run log."""
     if device == "cuda" and TORCH_AVAILABLE and torch.cuda.is_available():
         props = torch.cuda.get_device_properties(0)
         return f"cuda ({props.name}, {props.multi_processor_count} SMs, sm_{props.major}{props.minor})"
@@ -62,6 +70,13 @@ def describe_device(device: str) -> str:
 
 
 def seed_everything(seed: int, deterministic: bool = True) -> None:
+    """Seed the CPU and every CUDA generator, optionally forcing deterministic kernels.
+
+    ``CUBLAS_WORKSPACE_CONFIG`` has to be set before cuBLAS is initialised, hence the
+    ``setdefault`` at the top of a fit. Deterministic algorithms are requested with
+    ``warn_only=True`` because a few operations have no deterministic implementation;
+    raising there would fail an otherwise valid fit.
+    """
     if not TORCH_AVAILABLE:
         return
     torch.manual_seed(seed)
@@ -78,6 +93,11 @@ def seed_everything(seed: int, deterministic: bool = True) -> None:
 
 
 def _build_network(input_dim: int, hidden: Sequence[int], activation: str, dropout: float):
+    """Assemble the feed-forward stack: Linear -> activation -> optional Dropout per layer.
+
+    A single output unit is used because the loss is binary cross-entropy with
+    logits, which is numerically more stable than a sigmoid followed by BCELoss.
+    """
     layers = []
     previous = input_dim
     for width in hidden:
@@ -125,6 +145,12 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
         random_state: Optional[int] = 42,
         verbose: bool = False,
     ) -> None:
+        """Store hyper-parameters as given.
+
+        Arguments are assigned verbatim and without validation: scikit-learn's
+        cloning and ``get_params``/``set_params`` contract requires the constructor
+        to be a pure assignment, with all derivation deferred to ``fit``.
+        """
         self.hidden_layer_sizes = hidden_layer_sizes
         self.activation = activation
         self.alpha = alpha
@@ -143,9 +169,18 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
         self.verbose = verbose
 
     def _make_tensor(self, array) -> "torch.Tensor":
+        """Move a numpy array onto the estimator's device as float32 (torch's default dtype)."""
         return torch.as_tensor(np.asarray(array, dtype=np.float32), device=self._device)
 
     def fit(self, X, y):
+        """Train the network and record the per-epoch loss/validation history.
+
+        Early stopping mirrors scikit-learn's ``MLPClassifier``: a seeded fraction of
+        the rows is held out as a validation split, the best state seen so far is
+        restored at the end, and patience is counted on validation loss. Batch
+        normalisation of the inputs is not done here - the sklearn Pipeline's scaler
+        already handles it.
+        """
         if not TORCH_AVAILABLE:
             raise ImportError("PyTorch is not installed; use model.backend: sklearn")
         X = np.asarray(X, dtype=np.float32)
@@ -156,10 +191,14 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
 
         seed = int(self.random_state if self.random_state is not None else 42)
         seed_everything(seed, deterministic=bool(self.deterministic))
+        # Resolved per fit (not in __init__) so the estimator stays a pure parameter
+        # container and can be cloned/pickled by scikit-learn on a CPU-only machine.
         self._device = resolve_device(self.device)
 
         generator = torch.Generator().manual_seed(seed)
         if self.early_stopping and self.validation_fraction and self.validation_fraction > 0:
+            # The same seeded generator drives the split, so repeated fits with an
+            # identical seed hold out exactly the same rows.
             n_val = max(1, int(round(n_samples * float(self.validation_fraction))))
             permuted = torch.randperm(n_samples, generator=generator)
             val_idx, train_idx = permuted[:n_val], permuted[n_val:]
@@ -180,6 +219,8 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
 
         pos_weight = None
         if str(self.class_weight).lower() == "balanced":
+            # Class weighting for the imbalanced Track A target: scaling the positive
+            # term by n_neg/n_pos makes the loss treat both classes as equally costly.
             n_pos = float((y_train == 1).sum().item())
             n_neg = float((y_train == 0).sum().item())
             if n_pos > 0:
@@ -255,6 +296,8 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
                 break
 
         if best_state is not None:
+            # Restore the best epoch rather than keeping the final one, matching the
+            # restore_best_weights behaviour of the scikit-learn estimator.
             model.load_state_dict(best_state)
         model.eval()
         self._model = model
@@ -263,14 +306,25 @@ class TorchMLPClassifier(ClassifierMixin, BaseEstimator):
         return self
 
     def _logits(self, X) -> "torch.Tensor":
+        """Raw logits in eval mode; raises if the estimator has not been fitted yet."""
         check_is_fitted(self, "_model")
         self._model.eval()
         with torch.no_grad():
             return self._model(self._make_tensor(np.asarray(X, dtype=np.float32))).squeeze(-1)
 
     def predict_proba(self, X) -> np.ndarray:
+        """Class probabilities as an ``(n, 2)`` array ordered [P(0), P(1)].
+
+        The column order and shape follow scikit-learn's convention because scorers
+        such as ``roc_auc`` slice column 1.
+        """
         probabilities = torch.sigmoid(self._logits(X)).cpu().numpy().reshape(-1)
         return np.column_stack([1.0 - probabilities, probabilities])
 
     def predict(self, X) -> np.ndarray:
+        """Hard class predictions at the fixed 0.5 sigmoid cut-off used for training.
+
+        The study's operating threshold is tuned downstream on out-of-fold scores,
+        so this method is only the sklearn-contract default.
+        """
         return (torch.sigmoid(self._logits(X)).cpu().numpy().reshape(-1) >= 0.5).astype(int)

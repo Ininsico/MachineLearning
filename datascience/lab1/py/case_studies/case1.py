@@ -1,3 +1,9 @@
+"""Lab 1 Case Study 1: weighted grade calculator.
+
+Prints the component marks, the weighted final score and the letter grade
+it falls into.
+"""
+
 assignment = 80
 midterm = 70
 final_exam = 75

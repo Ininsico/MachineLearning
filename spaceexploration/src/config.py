@@ -1,8 +1,15 @@
+"""Paths and hyperparameters shared by the NEO training, evaluation and predict scripts.
+
+``BASE_DIR`` is the repository root, resolved from this file's location, so
+``data/neo.csv`` and the ``models/`` artifact directory are found regardless of
+the current working directory.
+"""
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_PATH = BASE_DIR / "data" / "neo.csv"
 MODELS_DIR = BASE_DIR / "models"
+# Created at import time so training/evaluation scripts can write artifacts directly.
 MODELS_DIR.mkdir(exist_ok=True)
 
 RANDOM_SEED = 42
@@ -28,4 +35,6 @@ NUMERIC_COLS = [
 CAT_COLS = ["orbiting_body", "sentry_object"]
 ENGINEERED_COLS = ["est_diameter_mean", "est_diameter_span"]
 
+# Resolved once at import time; the inline __import__ keeps this module free of a
+# module-level torch import for callers that only need the path constants.
 DEVICE = "cuda" if __import__("torch").cuda.is_available() else "cpu"

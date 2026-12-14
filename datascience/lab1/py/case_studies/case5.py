@@ -1,3 +1,10 @@
+"""Lab 1 Case Study 5: gross salary calculator.
+
+For five employees it derives the allowance rate from the years of
+experience and the bonus rate from the basic salary, then prints the gross
+salary.
+"""
+
 for i in range(1, 6):
     print(f"\n--- Employee {i} ---")
     name = input(f"Name (default Employee {i}): ").strip() or f"Employee {i}"

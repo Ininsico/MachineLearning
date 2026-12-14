@@ -1,4 +1,12 @@
+"""Headless batch runner that reproduces every bias-variance experiment.
+
+Iterates over the four estimators, sweeps each complexity list and writes one
+JSON plus one PNG per model (and a combined ``_all_results.json``) into
+``results/`` beside this script. Sets ``STREAMLIT_RUN=false`` before the model
+modules are imported so their Streamlit dependency stays inert in batch mode.
+"""
 import os, json, time, sys
+# Allow imports like ``src.models...`` when run from any working directory.
 sys.path.insert(0, '.')
 os.environ['STREAMLIT_RUN'] = 'false'
 
@@ -47,6 +55,8 @@ for name, model, complexities in models:
             'variance': [round(v, 6) for v in results['variance']],
         }
 
+        # One artifact pair per model, named after the slugified model name
+        # (e.g. results/random_forest.json + results/random_forest.png).
         fname = name.lower().replace(' ', '_')
         with open(os.path.join(RESULTS_DIR, f'{fname}.json'), 'w') as f:
             json.dump(entry, f, indent=2)

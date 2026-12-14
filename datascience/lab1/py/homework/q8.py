@@ -1,3 +1,9 @@
+"""Lab 1 homework Q8: PIN-protected ATM simulation.
+
+Allows at most three login attempts before locking the account, then runs
+the same balance / deposit / withdraw / exit menu as case study 4.
+"""
+
 PIN = 1234
 MAX_ATTEMPTS = 3
 balance = 50000.00

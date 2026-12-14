@@ -1,3 +1,10 @@
+"""Lab 3 exercise (questions 19-24): acquiring one dataset in four formats.
+
+Reads the same student records from csv, tsv, fixed-width txt and xlsx,
+compares row counts, column names and mean Marks, then shows what an
+incorrect separator or sheet selection does to the imported frame.
+"""
+
 # 19.	Identify the delimiter/structure of each file: csv = comma, tsv = tab,
 # 	txt = fixed width (columns occupy character positions 1-12, 13-28, 29-36, 37-42),
 # 	xlsx = workbook whose records live in the "Data" sheet only.
@@ -16,6 +23,7 @@ data = lab / "data"
 
 csv_df = pd.read_csv(data / "students.csv")
 tsv_df = pd.read_csv(data / "students.tsv", sep="\t")
+# Fixed-width file: the listed character widths define the columns.
 txt_df = pd.read_fwf(data / "students.txt", widths=[12, 16, 8, 6])
 xlsx_df = pd.read_excel(data / "students.xlsx", sheet_name="Data")
 

@@ -1,3 +1,12 @@
+# ============================================================
+# Lab 1 - Case Study 5: gross salary calculator
+#
+# For five employees it derives the allowance rate from the years of
+# experience and the bonus rate from the basic salary, then prints the
+# gross salary with thousands separators.
+# ============================================================
+
+# Format a number as money: two decimals and thousands separators.
 fmt_money <- function(x) formatC(x, format = "f", digits = 2, big.mark = ",")
 
 for (i in 1:5) {

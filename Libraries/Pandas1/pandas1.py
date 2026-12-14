@@ -1,3 +1,10 @@
+"""Pandas cheat-sheet notes.
+
+Commented-out examples of the Series/DataFrame basics: creating frames,
+reading csv/excel/sql data, exploring, selecting, modifying and handling
+missing values. The file is a reference, so it prints nothing when run.
+"""
+
 
 #A one dimensional Array capable of holding any data type
 # s = pd.Series([1,2,3,4,5]);

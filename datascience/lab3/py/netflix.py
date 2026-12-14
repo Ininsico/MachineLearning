@@ -1,3 +1,11 @@
+"""Lab 3 exercise (questions 10-18): profiling the Netflix titles dataset.
+
+Loads data/netflix_titles.csv, prints the first ten records, the
+dimensions, the column names, the missing-value counts, the Movie/TV Show
+counts and the release-year range, then saves the acquired data as
+results/netflix_acquired_copy.csv.
+"""
+
 # 10.	Download netflix_titles.csv from Kaggle and place it in C:/DataScienceLab/Data/Netflix/.
 # 11.	Load the file in R and Python.
 # 12.	Display the first 10 records.

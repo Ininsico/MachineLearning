@@ -27,6 +27,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# Class order matters: the index in this list is the class id written into the
+# label files, and it must match scripts/train_seg.py and the app's expectations.
 CLASSES = [
     "person",
     "upper_clothes",
@@ -45,6 +47,13 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 
 def mask_to_yolo_polygons(mask: np.ndarray, min_area: int = 260, epsilon: float = 2.0):
+    """Convert a binary mask into simplified outer contours.
+
+    YOLO-seg labels are polygons, not masks. Each external contour is
+    approximated with ``cv2.approxPolyDP`` at ``epsilon`` pixels of tolerance to
+    keep the label files small, and blobs under ``min_area`` pixels (and
+    polygons with fewer than three points) are dropped as noise.
+    """
     contours, _ = cv2.findContours((mask > 127).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     polys = []
     for contour in contours:
@@ -59,6 +68,11 @@ def mask_to_yolo_polygons(mask: np.ndarray, min_area: int = 260, epsilon: float 
 
 
 def normalise(polys, width: int, height: int) -> str:
+    """Flatten polygons into YOLO's normalised ``x1 y1 x2 y2 ...`` text form.
+
+    Coordinates are divided by the image size and clamped to [0, 1] so a contour
+    that touches the frame edge cannot produce out-of-range values.
+    """
     chunks = []
     for pts in polys:
         coords = []
@@ -70,11 +84,19 @@ def normalise(polys, width: int, height: int) -> str:
 
 
 def band_masks(pose, person_mask: np.ndarray, width: int, height: int):
-    """Split a person into garment bands using pose landmarks."""
+    """Split a person into garment bands using pose landmarks.
+
+    Returns a dict of ``class name -> mask``. The horizontal cut lines come from
+    the keypoint rows: upper clothes run from just above the shoulders to just
+    below the hips, lower clothes from the hips to the ankles. When a landmark
+    is missing the next one is estimated as a fraction of the image height, so a
+    photo with no visible ankles still produces a usable lower-clothes band.
+    """
     out: dict[str, np.ndarray] = {}
     m = (person_mask > 127).astype(np.uint8)
 
     def y_of(*names, default=None):
+        """Mean y of whichever of ``names`` is visible, else ``default``."""
         vals = []
         for n in names:
             p = pose.point(n)
@@ -96,6 +118,7 @@ def band_masks(pose, person_mask: np.ndarray, width: int, height: int):
     if ankle_y is None:
         ankle_y = knee_y + 0.22 * height
 
+    # Row masks built from a column of y values, broadcast across the width.
     ys = np.arange(height, dtype=np.float32)[:, None]
     upper = ((ys >= max(0, shoulder_y - 0.03 * height)) & (ys < hip_y + 0.02 * height)).astype(np.uint8)
     lower = ((ys >= hip_y - 0.02 * height) & (ys < ankle_y + 0.02 * height)).astype(np.uint8)
@@ -103,6 +126,8 @@ def band_masks(pose, person_mask: np.ndarray, width: int, height: int):
     out["upper_clothes"] = m * upper
     out["lower_clothes"] = m * lower
 
+    # Narrow the upper band to the torso quad where all four anchors are known:
+    # arms hanging beside the body would otherwise be labelled as clothing.
     hl = pose.point("left_hip")
     hr = pose.point("right_hip")
     sl = pose.point("left_shoulder")
@@ -116,6 +141,11 @@ def band_masks(pose, person_mask: np.ndarray, width: int, height: int):
 
 
 def label_photo(image_path: Path, segmenter, poser) -> tuple[np.ndarray, list[tuple[str, np.ndarray]]] | None:
+    """Label one photo; returns ``(image, [(class_name, mask), ...])`` or None.
+
+    None means "skip this file": unreadable, smaller than 200 px, no person
+    segmented, or no pose found.
+    """
     raw = np.fromfile(str(image_path), dtype=np.uint8)
     image = cv2.imdecode(raw, cv2.IMREAD_COLOR)
     if image is None:
@@ -131,6 +161,7 @@ def label_photo(image_path: Path, segmenter, poser) -> tuple[np.ndarray, list[tu
     if not pose.found:
         return None
 
+    # The whole person is always class 0; the bands are added on top of it.
     bands = band_masks(pose, seg.person_mask, w, h)
     items: list[tuple[str, np.ndarray]] = [("person", seg.person_mask)]
     for name, mask in bands.items():
@@ -140,6 +171,11 @@ def label_photo(image_path: Path, segmenter, poser) -> tuple[np.ndarray, list[tu
 
 
 def write_sample(image: np.ndarray, items, images_dir: Path, labels_dir: Path, stem: str) -> int:
+    """Write one image + label pair; returns the number of label lines written.
+
+    A sample with no polygons at all is not written (0 is returned) because an
+    empty label file would teach the model that the image contains nothing.
+    """
     h, w = image.shape[:2]
     lines = []
     for name, mask in items:
@@ -157,8 +193,16 @@ def write_sample(image: np.ndarray, items, images_dir: Path, labels_dir: Path, s
 
 
 def write_yaml(out_dir: Path) -> Path:
+    """Write the YOLO ``dataset.yaml`` describing this dataset.
+
+    The file is generated rather than shipped so it always points at the real
+    absolute path of the dataset (YOLO resolves ``train``/``val`` relative to
+    ``path``), and the class list comes straight from :data:`CLASSES` so the ids
+    in the labels and the names in the yaml can never drift apart.
+    """
     yaml_path = out_dir / "dataset.yaml"
     body = [
+        # as_posix() gives forward slashes, which Ultralytics accepts on Windows.
         f"path: {out_dir.resolve().as_posix()}",
         "train: images/train",
         "val: images/val",
@@ -171,6 +215,11 @@ def write_yaml(out_dir: Path) -> Path:
 
 
 def main(args) -> int:
+    """Auto-label every photo under ``args.source`` into a YOLO dataset.
+
+    Returns 0 on success, 1 when nothing could be written, 2 for bad arguments
+    (missing source folder or no images found in it).
+    """
     source = Path(args.source) if args.source else None
     out_dir = Path(args.out) if args.out else ROOT / "data" / "clothing"
     if source is None or not source.is_dir():
@@ -186,6 +235,7 @@ def main(args) -> int:
 
     print(f"found {len(photos)} candidate images under {source}")
 
+    # Imported here so --help works without torch/ultralytics installed.
     from clothchanger.config import Config
     from clothchanger.models.poser import PoseEstimator
     from clothchanger.models.segmenter import PersonSegmenter
@@ -201,6 +251,7 @@ def main(args) -> int:
         (out_dir / "images" / split).mkdir(parents=True, exist_ok=True)
         (out_dir / "labels" / split).mkdir(parents=True, exist_ok=True)
 
+    # Seeded shuffle keeps the train/val split reproducible across runs.
     random.seed(args.seed)
     random.shuffle(photos)
     val_every = max(2, int(1.0 / max(0.02, args.val_split)))
@@ -212,6 +263,7 @@ def main(args) -> int:
         try:
             labelled = label_photo(path, segmenter, poser)
         except Exception as exc:
+            # One bad file must not abort a run over thousands of photos.
             print(f"  ! {path.name}: {exc}")
             skipped += 1
             continue
@@ -220,6 +272,8 @@ def main(args) -> int:
             continue
         image, items = labelled
         split = "val" if index % val_every == 0 else "train"
+        # Prefix the index so two photos with the same stem cannot overwrite
+        # each other in the flat images/ directory.
         stem = f"{path.stem[:60]}_{index:05d}"
         n = write_sample(image, items, out_dir / "images" / split, out_dir / "labels" / split, stem)
         if n == 0:
@@ -243,6 +297,7 @@ def main(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argparse parser for this script."""
     parser = argparse.ArgumentParser(
         description="Auto-label person photos into a YOLO segmentation dataset",
         formatter_class=argparse.RawDescriptionHelpFormatter,

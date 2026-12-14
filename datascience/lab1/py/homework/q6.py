@@ -1,3 +1,5 @@
+"""Lab 1 homework Q6: primality test by trial division up to sqrt(n)."""
+
 n = int(input("Enter a number (default 29): ").strip() or 29)
 
 is_prime = True

@@ -1,3 +1,9 @@
+"""Lab 1 Case Study 3: marks report.
+
+Walks a hard-coded list of marks, prints pass/fail per student and
+reports the total, average, highest, lowest and the pass/fail counts.
+"""
+
 marks = [45, 67, 89, 34, 76, 90, 55, 72, 61, 28]
 
 total = 0

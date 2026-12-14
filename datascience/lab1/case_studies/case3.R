@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Case Study 3: marks report
+#
+# Iterates over a vector of marks, prints pass/fail per student and
+# reports total, average, highest, lowest and the pass/fail counts.
+# ============================================================
+
 marks <- c(45, 67, 89, 34, 76, 90, 55, 72, 61, 28)
 
 total <- 0

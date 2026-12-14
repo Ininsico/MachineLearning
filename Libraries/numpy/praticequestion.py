@@ -1,3 +1,10 @@
+"""NumPy practice snippet: NaN imputation followed by min-max scaling.
+
+Missing values in a small house-price sample are replaced with their
+column mean and the feature columns are then rescaled to the [0, 1]
+range.
+"""
+
 import numpy as np
 
 # Sample data: [area, bedrooms, age, price]
@@ -13,6 +20,8 @@ for i in range(data.shape[1]):
     data[np.isnan(data[:, i]), i] = col_mean[i]
     
 # 2. Min-Max scaling (except price column)
+# The slice keeps the feature columns and drops price; (x - min) / (max - min)
+# maps each feature onto [0, 1].
 features = data[:,: -1]
 min = np.min(features,axis=0)
 max = np.max(features,axis=0)

@@ -1,3 +1,10 @@
+# ============================================================
+# Lab 1 - Case Study 2: electricity bill calculator
+#
+# Selects a per-unit rate from consumption slabs and adds a fixed service
+# charge to obtain the total payable amount.
+# ============================================================
+
 raw <- readline("Enter units consumed (default 250): ")
 units <- if (nchar(raw) == 0) 250 else as.numeric(raw)
 

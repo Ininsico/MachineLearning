@@ -1,3 +1,5 @@
+"""Lab 1 homework Q5: iterative factorial of a number entered by the user."""
+
 n = int(input("Enter a number (default 5): ").strip() or 5)
 
 if n < 0:

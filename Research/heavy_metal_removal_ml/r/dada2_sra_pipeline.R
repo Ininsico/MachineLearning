@@ -19,6 +19,20 @@
 # Requires: DADA2, Biostrings, ShortRead; and on PATH: prefetch, fasterq-dump, cutadapt.
 #   BiocManager::install("dada2")
 # ---------------------------------------------------------------------------
+# ROLE IN THE PIPELINE
+#   Data retrieval and preparation. Invoked by
+#   src/acquire_fallback.py:acquire_via_r_dada2() as acquisition strategy
+#   "sra_dada2", only after both MGnify paths have failed or returned too few
+#   samples (see config.yaml: acquisition.strategy_order). The script covers the
+#   whole raw-read-to-count-matrix path: fetch, primer trimming, denoising,
+#   chimera removal, SILVA assignment and removal of non-bacterial reads.
+#
+#   Output contract: <outdir>/genus_counts.csv is a genera x samples count
+#   matrix with genus names in the first column, because the Python side reads
+#   it with read_csv(index_col=0). asv_taxonomy.csv and seqtab_nochim.rds are
+#   written for auditing only and are not consumed by the pipeline.
+#   Needs network access and a SILVA 138.1 training set in --silva-dir.
+# ---------------------------------------------------------------------------
 
 suppressPackageStartupMessages({
   library(dada2)

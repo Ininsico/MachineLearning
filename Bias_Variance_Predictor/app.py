@@ -1,3 +1,10 @@
+"""Streamlit UI for interactively exploring the bias-variance tradeoff.
+
+The sidebar selects one of four estimators and triggers a sweep over its
+complexity parameter; the resulting loss / bias / variance curves are rendered
+with matplotlib. The last figure is kept in ``st.session_state`` so a Streamlit
+rerun (any widget interaction) does not lose it.
+"""
 import streamlit as st
 from src.models.dataset import BreastCancerDataset
 from src.models.decision_tree import DecisionTreeModel
@@ -15,6 +22,8 @@ st.set_page_config(
     layout="wide"
 )
 
+# model name -> (instance, complexity values, axis label). The complexity lists
+# are ordered from simplest to most flexible so the x-axis reads left to right.
 MODELS = {
     "Decision Tree":       (DecisionTreeModel(),       [1, 2, 3, 5, 8, 12, 16],        "Max Depth (Higher = More Complex)"),
     "Random Forest":       (RandomForestModel(),       [1, 2, 3, 5, 8, 12, 16],        "Max Depth (Higher = More Complex)"),
@@ -22,6 +31,8 @@ MODELS = {
     "Logistic Regression": (LogisticRegressionModel(), [0.001, 0.01, 0.1, 1, 10, 100], "C (Higher = Less Regularization, More Complex)"),
 }
 
+# Streamlit re-executes this script on every widget change, so keep the last
+# figure and model name in session state instead of local variables.
 if 'fig' not in st.session_state:
     st.session_state.fig = None
 if 'model_name' not in st.session_state:

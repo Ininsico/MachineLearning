@@ -1,9 +1,17 @@
+"""Plotting and report generation for the anomaly-detection results.
+
+Uses a headless matplotlib backend so figures can be written to PNG without a
+display. Exposes one function per figure (loss curves, training history,
+confusion matrix, ROC/PR, model comparison, per-class heatmap) plus helpers
+that write the HTML explanation report and the JSON results file.
+"""
 import os
 import json
 import logging
 import numpy as np
 import pandas as pd
 import matplotlib
+# Headless backend: required when rendering figures on servers/CI without a display.
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
@@ -24,6 +32,7 @@ RED  = "#F94144"
 COLS = [PURP, PINK, TEAL, GOLD, RED, "#A8DADC", "#FFB347"]
 
 def _apply_dark_style():
+    """Set the global matplotlib rcParams to the shared dark theme for every figure."""
     plt.rcParams.update({
         "figure.facecolor":  BG,
         "axes.facecolor":    SURF,
@@ -42,12 +51,14 @@ def _apply_dark_style():
     })
 
 def _save(fig, path: str):
+    """Write ``fig`` to ``path`` (creating parent dirs) and release the figure handle."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fig.savefig(path, bbox_inches="tight", facecolor=BG)
     plt.close(fig)
     logger.info("    Saved: %s", path)
 
 def plot_gan_losses(g_losses: list, d_losses: list, save_dir: str):
+    """Plot generator vs discriminator loss per epoch to ``gan_loss_curves.png``."""
     _apply_dark_style()
     fig, ax = plt.subplots(figsize=(10, 4))
     epochs  = range(1, len(g_losses) + 1)
@@ -61,6 +72,13 @@ def plot_gan_losses(g_losses: list, d_losses: list, save_dir: str):
     _save(fig, os.path.join(save_dir, "gan_loss_curves.png"))
 
 def plot_training_history(history: dict, save_dir: str):
+    """Plot loss / accuracy / F1 train-vs-validation curves side by side.
+
+    Args:
+        history: Dict with the ``train_*`` and ``val_*`` lists produced by
+            ``train_classifier``.
+        save_dir: Directory receiving ``classifier_training_history.png``.
+    """
     _apply_dark_style()
     fig, axes = plt.subplots(1, 3, figsize=(17, 5))
     fig.suptitle("Classifier Training History", fontsize=16, fontweight="bold", color=TEXT, y=1.01)
@@ -80,6 +98,14 @@ def plot_training_history(history: dict, save_dir: str):
     _save(fig, os.path.join(save_dir, "classifier_training_history.png"))
 
 def plot_confusion_matrix(cm: np.ndarray, class_names: list, save_dir: str, title: str = "Confusion Matrix"):
+    """Draw a row-normalised confusion matrix (counts and % of true class).
+
+    Args:
+        cm: Confusion matrix with rows = true class, columns = predicted class.
+        class_names: Tick labels for both axes.
+        save_dir: Directory receiving ``confusion_matrix.png``.
+        title: Figure title.
+    """
     _apply_dark_style()
     fig, ax = plt.subplots(figsize=(7, 6))
     cm_pct = cm.astype(float) / cm.sum(axis=1, keepdims=True) * 100
@@ -99,6 +125,13 @@ def plot_confusion_matrix(cm: np.ndarray, class_names: list, save_dir: str, titl
     _save(fig, os.path.join(save_dir, "confusion_matrix.png"))
 
 def plot_roc_pr_curves(y_true: np.ndarray, y_proba: np.ndarray, save_dir: str):
+    """Plot the ROC curve and the precision-recall curve side by side.
+
+    Args:
+        y_true: Ground-truth binary labels.
+        y_proba: Anomaly probabilities aligned with ``y_true``.
+        save_dir: Directory receiving ``roc_pr_curves.png``.
+    """
     _apply_dark_style()
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
     fig.suptitle("ROC & Precision-Recall Curves", fontsize=15, fontweight="bold", color=TEXT, y=1.01)
@@ -125,6 +158,14 @@ def plot_roc_pr_curves(y_true: np.ndarray, y_proba: np.ndarray, save_dir: str):
     _save(fig, os.path.join(save_dir, "roc_pr_curves.png"))
 
 def plot_metric_comparison(comparison_df: pd.DataFrame, save_dir: str):
+    """Grouped bar chart of accuracy / precision / recall / F1 across models.
+
+    Args:
+        comparison_df: One row per model with columns named ``Accuracy``,
+            ``Precision``, ``Recall`` and ``F1 Score`` (as returned by
+            ``build_comparison_table``); values are cast back to float here.
+        save_dir: Directory receiving ``metric_comparison.png``.
+    """
     _apply_dark_style()
     metrics_to_plot = ["Accuracy", "Precision", "Recall", "F1 Score"]
     avail = [m for m in metrics_to_plot if m in comparison_df.columns]
@@ -149,6 +190,13 @@ def plot_metric_comparison(comparison_df: pd.DataFrame, save_dir: str):
     _save(fig, os.path.join(save_dir, "metric_comparison.png"))
 
 def plot_per_class_heatmap(metrics: dict, save_dir: str):
+    """Heatmap of per-class precision/recall/F1 taken from a metrics dict.
+
+    Args:
+        metrics: Dict containing ``Benign_*`` and ``Anomaly_*`` entries as
+            produced by ``compute_metrics``; missing keys default to 0.
+        save_dir: Directory receiving ``per_class_heatmap.png``.
+    """
     _apply_dark_style()
     data = {
         "Precision": [metrics.get("Benign_precision", 0), metrics.get("Anomaly_precision", 0)],
@@ -165,6 +213,22 @@ def plot_per_class_heatmap(metrics: dict, save_dir: str):
     _save(fig, os.path.join(save_dir, "per_class_heatmap.png"))
 
 def save_explanation_report(explanations: list, metrics: dict, comparison_df: pd.DataFrame, reports_dir: str):
+    """Render the self-contained HTML results report and return its path.
+
+    The report embeds metric cards, the comparison table and the BERT
+    explanations, and references the PNG plots via the relative path
+    ``../plots/`` (so ``reports_dir`` is assumed to sit beside ``plots/``).
+
+    Args:
+        explanations: Records returned by ``BertAnomalyExplainer.generate_explanations``.
+        metrics: Final model metrics dict (``accuracy``, ``precision``,
+            ``recall``, ``f1_score``, ``roc_auc``).
+        comparison_df: Model comparison table from ``build_comparison_table``.
+        reports_dir: Output directory; created if missing.
+
+    Returns:
+        Path of the written ``explanation_report.html``.
+    """
     os.makedirs(reports_dir, exist_ok=True)
     path = os.path.join(reports_dir, "explanation_report.html")
     acc   = metrics.get("accuracy",  0)
@@ -267,6 +331,18 @@ def save_explanation_report(explanations: list, metrics: dict, comparison_df: pd
     return path
 
 def save_metrics_json(metrics: dict, comparison_df: pd.DataFrame, explanations: list, reports_dir: str):
+    """Write metrics, the comparison table and explanations to ``results.json``.
+
+    Args:
+        metrics: Final model metrics dict; float values are rounded to 6 places.
+        comparison_df: Model comparison table from ``build_comparison_table``.
+        explanations: Records from the BERT explainer.
+        reports_dir: Output directory; created if missing.
+
+    Side effects:
+        Creates ``results.json`` in ``reports_dir`` (non-serialisable values are
+        stringified via ``default=str``).
+    """
     os.makedirs(reports_dir, exist_ok=True)
     payload = {
         "final_metrics": {k: (round(v, 6) if isinstance(v, float) else v)

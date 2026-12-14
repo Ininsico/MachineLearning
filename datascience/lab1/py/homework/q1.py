@@ -1,3 +1,10 @@
+"""Lab 1 homework Q1: Celsius / Fahrenheit converter.
+
+Asks for a conversion direction and a temperature, then prints the
+converted value; empty input falls back to the default shown in each
+prompt.
+"""
+
 print("1. Celsius to Fahrenheit")
 print("2. Fahrenheit to Celsius")
 

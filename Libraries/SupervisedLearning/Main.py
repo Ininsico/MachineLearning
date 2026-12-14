@@ -1,3 +1,16 @@
+"""Personal supervised learning notes.
+
+A running collection of study notes and commented-out experiments covering
+classification vs regression, clustering, optimisation, dimensionality
+reduction, scatter plots and decision boundaries, reinforcement learning,
+PCA visualisations of the iris and digits datasets, neural networks and
+feature scaling, KNN, non-linear data, and Euclidean vs Manhattan
+distance.
+
+The file is documentation rather than a program: nearly every code block
+is commented out, so nothing is imported or executed when it is run.
+"""
+
 #Supervisied Learning
 #cLassificaion in which we are predicting we are doing whole number
 #Either True or false
