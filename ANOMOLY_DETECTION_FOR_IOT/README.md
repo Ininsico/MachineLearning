@@ -1,58 +1,114 @@
-# 🛡️ GAN + BERT Hybrid IoT Anomaly Detection
+# IoT Anomaly Detection: GAN + BERT Hybrid
 
-This project implements a state-of-the-art anomaly detection system for IoT traffic (Botnets and Malware) using a hybrid approach of **Generative Adversarial Networks (GANs)** for data augmentation and **BERT (Large Language Model)** for natural language explanations.
+A PyTorch pipeline for detecting malicious IoT network flows and explaining
+why a flow was flagged. It trains a baseline MLP, augments the minority class
+with a conditional GAN, retrains an MLP on the augmented data, then fine-tunes
+a BERT model over templated flow descriptions to generate human-readable
+explanations. Results are written as an HTML report, JSON metrics, and figures.
 
-## 🚀 Key Features
-- **GAN-Powered Augmentation**: Uses a Conditional GAN to generate synthetic anomaly samples, overcoming class imbalance in IoT datasets.
-- **Deep MLP Classifier**: A high-performance neural network with residual connections for high-accuracy traffic classification.
-- **BERT Explainability**: Converts raw network flow features into human-readable text and uses a fine-tuned BERT model to explain *why* a specific flow was flagged as an anomaly.
-- **Comprehensive Evaluation**: Generates Accuracy, Precision, Recall, F1-Score, Confusion Matrices, ROC-AUC curves, and Precision-Recall curves.
-- **Comparison Table**: Automatically compares the performance of a baseline model vs. the GAN-Augmented hybrid model.
-- **HTML Report**: A premium, interactive dashboard showing all results, plots, and LLM-based explanations.
+This project predates the repository's modern `src/train.py` layout. It is a
+single orchestrated experiment rather than a packaged library.
 
-## 📁 Project Structure
-```text
+## Dataset
+
+The pipeline expects the flow export `02-14-2018.csv` at the project root. It
+is a CICIDS-style capture with a `Label` column; the config maps:
+
+- `Benign` -> 0
+- `FTP-BruteForce` -> 1
+- `SSH-Bruteforce` -> 1
+
+The large CSV (hundreds of MB) is gitignored. Place it at
+`ANOMOLY_DETECTION_FOR_IOT/02-14-2018.csv` before running. A configurable
+`SAMPLE_SIZE` (default 200,000 rows) is drawn for the experiment.
+
+## Pipeline
+
+1. **Preprocess** - clean columns, encode categoricals, scale numerics, and
+   create stratified train/validation/test splits (`preprocessor.py`).
+2. **Baseline MLP** - train a residual MLP classifier without synthetic data.
+3. **Conditional GAN** - learn the anomaly distribution and generate
+   `GAN_SYNTHETIC_SAMPLES` (default 5,000) synthetic anomaly rows.
+4. **Augmented MLP** - retrain the classifier with real + synthetic anomalies.
+5. **Evaluate** - accuracy, precision, recall, F1, confusion matrix, ROC and
+   precision-recall curves, per-class heatmap, and baseline-vs-augmented table.
+6. **Explain** - convert flow features into templated sentences, fine-tune
+   `bert-base-uncased`, and generate explanations for test predictions.
+7. **Report** - write `results/reports/explanation_report.html` and a JSON
+   metrics file.
+
+## Project structure
+
+```
 ANOMOLY_DETECTION_FOR_IOT/
-├── data/               # Processed datasets and scalers
-├── logs/               # Execution logs
-├── results/            
-│   ├── models/         # Saved PyTorch & BERT model weights
-│   ├── plots/          # Generated visualizations (PNG)
-│   └── reports/        # HTML and JSON reports
-├── src/                
-│   ├── data_processing/ # Cleaning, scaling, and splitting
-│   ├── evaluation/      # Metrics and visualization suite
-│   ├── explainability/ # BERT-based explanation engine
-│   ├── models/         # GAN and Classifier architectures
-│   └── training/       # Training loops for GAN and Classifier
-├── config.py           # Centralized configuration and hyperparameters
-├── main.py             # Main orchestrator script
-└── requirements.txt    # Project dependencies
+├── 02-14-2018.csv             # input flow export (gitignored)
+├── config.py                  # dataset, model, and output configuration
+├── main.py                    # end-to-end orchestrator
+├── requirements.txt
+├── src/
+│   ├── data_processing/       # cleaning, scaling, splits
+│   ├── models/                # GAN and MLP architectures
+│   ├── training/              # GAN and classifier training loops
+│   ├── evaluation/            # metrics and plotting suite
+│   └── explainability/        # BERT explanation engine
+├── data/                      # processed arrays and scalers (gitignored)
+├── logs/                      # timestamped run logs (gitignored)
+└── results/
+    ├── models/                # saved weights (gitignored)
+    ├── plots/                 # generated figures
+    └── reports/               # HTML/JSON reports
 ```
 
-## 🛠️ Setup & Usage
+## Quick start
 
-### 1. Install Dependencies
 ```bash
+cd ANOMOLY_DETECTION_FOR_IOT
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
-```
 
-### 2. Run the Pipeline
-The `main.py` script handles the entire flow from data loading to report generation.
-```bash
+# put 02-14-2018.csv in this folder, then:
 python main.py
 ```
 
-## 📊 Evaluation Metrics
-After running, check the `results/reports/explanation_report.html` for a full breakdown including:
-- **Accuracy, Precision, Recall, F1**
-- **Confusion Matrix**
-- **ROC and PR Curves**
-- **Model Comparison Table**
-- **LLM Explanations** (e.g., *"This flow shows elevated packet rates and unusual flags consistent with SSH Brute-force..."*)
+The BERT stage downloads `bert-base-uncased` on first use. A CUDA GPU is
+strongly recommended for the GAN/BERT stages; the code falls back to CPU but
+will be slow. Training logs are written to `logs/run_<timestamp>.log`.
 
-## 🧠 Configuration
-You can tune hyperparameters, sample sizes, and model architectures in `config.py`.
-- `SAMPLE_SIZE`: Number of rows to use from the dataset.
-- `GAN_SYNTHETIC_SAMPLES`: Number of synthetic anomalies to generate.
-- `NUM_EXPLAIN_SAMPLES`: Number of test predictions to explain using BERT.
+## Configuration
+
+Edit `config.py` before running:
+
+| Setting | Default | Meaning |
+|---|---:|---|
+| `SAMPLE_SIZE` | 200,000 | rows sampled from the CSV |
+| `TEST_SIZE` / `VAL_SIZE` | 0.20 / 0.10 | hold-out fractions |
+| `GAN_EPOCHS` | 200 | GAN training epochs |
+| `GAN_SYNTHETIC_SAMPLES` | 5,000 | synthetic anomalies generated |
+| `CLF_EPOCHS` | 30 | classifier epochs |
+| `BERT_MODEL` | `bert-base-uncased` | explanation backbone |
+| `NUM_EXPLAIN_SAMPLES` | 10 | test flows explained |
+
+## Outputs
+
+- `results/reports/explanation_report.html` - figures, comparison table, and
+  explanations.
+- `results/reports/*.json` - final metrics and explanations.
+- `results/plots/` - GAN losses, training history, confusion matrix, ROC/PR
+  curves, metric comparison, per-class heatmap.
+- `results/models/` - classifier, GAN, and BERT weights (gitignored).
+- `logs/` - full run log (gitignored).
+
+## Notes and limitations
+
+- The labels are reduced to a binary anomaly flag; the original attack types are
+  retained only as metadata.
+- GAN augmentation is evaluated by retraining the classifier, not by a separate
+  held-out synthetic benchmark.
+- BERT explanations are generated from templated feature descriptions; they are
+  indicative, not causal attributions. SHAP/IG-style feature attributions would
+  be a stronger complement.
+- There is no automated test suite; the pipeline is validated by running
+  `main.py` end-to-end and inspecting the report.
+- `requirements.txt` is unpinned, so reproduce the environment before comparing
+  numbers across machines.

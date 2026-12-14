@@ -127,6 +127,9 @@ sessions/
 
 # React build + caches
 build/
+# ...except the Language research scripts, whose source folder is named Build
+!Language/Build/
+!Language/Build/**
 .cache/
 *.cache
 *.webp
