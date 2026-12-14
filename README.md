@@ -8,7 +8,7 @@ applicable.
 
 | Project | Description | Status |
 | --- | --- | --- |
-| `AirPollutionDataTraining` | Linear-regression AQI predictor (scikit-learn) | Keep / minor fixes |
+| `AirPollutionDataTraining` | AQI regression benchmark (5 models, 5-fold CV, CLI train/predict, tests) | Keep |
 | `ANOMOLY_DETECTION_FOR_IOT` | IoT anomaly detection (GAN + MLP) with evaluation | Keep |
 | `Bias_Variance_Predictor` | Streamlit bias/variance decomposition demo | Keep |
 | `ECommereceFraudDetection` | E-commerce fraud detection (LR/RF/SVM) + EDA | Keep (reference project) |
